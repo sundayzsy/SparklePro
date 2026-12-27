@@ -474,15 +474,21 @@ const resolveAppProxy = async () => {
 }
 
 const resolveFont = async () => {
-  // const targetPath = path.join(cwd, 'src', 'renderer', 'src', 'assets', 'NotoColorEmoji.ttf')
   const targetPath = path.join(cwd, 'src', 'renderer', 'src', 'assets', 'twemoji.ttf')
 
   if (fs.existsSync(targetPath)) {
-    return
+    const header = fs.readFileSync(targetPath).subarray(0, 4)
+    const isValidFont =
+      (header[0] === 0x00 && header[1] === 0x01 && header[2] === 0x00 && header[3] === 0x00) ||
+      header.toString('ascii') === 'OTTO' ||
+      header.toString('ascii') === 'true'
+    if (isValidFont) {
+      return
+    }
+    fs.rmSync(targetPath, { force: true })
   }
   await downloadFile(
-    // 'https://github.com/googlefonts/noto-emoji/raw/main/fonts/NotoColorEmoji.ttf',
-    'https://github.com/Sav22999/emoji/raw/refs/heads/master/font/twemoji.ttf',
+    'https://github.com/mozilla/twemoji-colr/releases/download/v0.7.0/Twemoji.Mozilla.ttf',
     targetPath
   )
 
