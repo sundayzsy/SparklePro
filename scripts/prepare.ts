@@ -264,6 +264,9 @@ async function downloadFile(url: string | URL | Request, path: fs.PathOrFileDesc
     method: 'GET',
     headers: { 'Content-Type': 'application/octet-stream' }
   })
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} ${response.statusText} downloading "${url}"`)
+  }
   const buffer = await response.arrayBuffer()
   fs.writeFileSync(path, new Uint8Array(buffer))
 

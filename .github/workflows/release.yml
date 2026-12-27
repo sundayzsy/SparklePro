@@ -105,13 +105,17 @@ jobs:
               tail -n 1
           )
 
-          if [[ -n "$PREVIOUS_TAG" ]]; then
+          TAG_NOTES=$(git for-each-ref "refs/tags/${RELEASE_TAG}" --format='%(contents)' 2>/dev/null || true)
+          TAG_OBJ_TYPE=$(git cat-file -t "refs/tags/${RELEASE_TAG}" 2>/dev/null || true)
+          if [[ "$TAG_OBJ_TYPE" == "tag" && -n "$TAG_NOTES" ]]; then
+            LOG_LINES="$TAG_NOTES"
+          elif [[ -n "$PREVIOUS_TAG" ]]; then
             LOG_LINES=$(git log "$PREVIOUS_TAG..HEAD" --no-merges --pretty=format:"- %s" || true)
           else
-            LOG_LINES=$(git log -n 20 --no-merges --pretty=format:"- %s" || true)
+            LOG_LINES=$(git log -n 5 --no-merges --pretty=format:"- %s" || true)
           fi
           if [[ -z "$LOG_LINES" ]]; then
-            LOG_LINES=$(git log -1 --pretty=format:"- %s")
+            LOG_LINES=$(git log -n 1 --pretty=format:"- %s")
           fi
 
           {
@@ -131,7 +135,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: sparkle-pro-windows-x64
-          path: bin/
+          path: bin/dist
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

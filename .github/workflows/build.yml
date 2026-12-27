@@ -37,7 +37,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version-file: 'native/app-proxy/go.mod'
           cache-dependency-path: native/app-proxy/go.sum
 
       - name: Setup pnpm
@@ -60,13 +60,13 @@ jobs:
           $buildNum = if ($Matches[2]) { $Matches[2] } else { '01' }
           $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { $full }
 
-          node -e "
-            const fs = require('fs');
-            const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-            p.version = process.argv[1];
-            p.proVersion = process.argv[2];
-            fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
-          " "$base" "$full"
+          @'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          p.version = process.argv[1];
+          p.proVersion = process.argv[2];
+          fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
+          '@ | node - "$base" "$full"
 
           $eb = Get-Content electron-builder.yml -Raw
           if ($eb -match '(?m)^buildNumber:') {
@@ -83,6 +83,8 @@ jobs:
           Write-Host "Resolved version=$full (base=$base, buildNumber=$buildNum, tag=$tag)"
 
       - name: Test Go App Proxy Engine
+        env:
+          GOTOOLCHAIN: auto
         shell: pwsh
         run: |
           Push-Location native/app-proxy
@@ -95,11 +97,13 @@ jobs:
         env:
           npm_config_arch: x64
           npm_config_target_arch: x64
+          GOTOOLCHAIN: auto
         shell: pwsh
         run: |
           $env:SKIP_PREPARE = '1'
           pnpm install --os=current --os=win32 --cpu=current --cpu=x64
           Remove-Item Env:SKIP_PREPARE -ErrorAction SilentlyContinue
+          node -e "require('@uruhalushia/sparkle-native')"
           pnpm prepare --x64
 
       - name: Typecheck
@@ -113,7 +117,7 @@ jobs:
         shell: pwsh
         run: |
           pnpm electron-vite build
-          pnpm electron-builder --publish never --win nsis 7z --x64 --config.buildNumber=${{ steps.ver.outputs.build_number }}
+          pnpm electron-builder --publish never --win nsis 7z --x64
 
       - name: Inject PORTABLE Marker into 7z
         shell: pwsh
@@ -128,15 +132,6 @@ jobs:
           }
           Remove-Item PORTABLE -Force
 
-      - name: Generate Release Metadata
-        env:
-          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
-        shell: pwsh
-        run: |
-          git log -1 --pretty=format:"%s%n%b" | Set-Content -Path changelog.md -Encoding utf8
-          $env:SKIP_CHANGELOG = '1'
-          pnpm updater
-
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -144,5 +139,3 @@ jobs:
           path: |
             dist/sparkle-pro-windows-*-x64-setup.exe
             dist/sparkle-pro-windows-*-x64-portable.7z
-            latest.yml
-            changelog.md
