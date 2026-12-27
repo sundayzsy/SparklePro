@@ -6,10 +6,11 @@ import { dataDir, exeDir, exePath, isPortable, resourcesFilesDir } from '../util
 import { copyFile, rm, writeFile, readFile, statfs } from 'fs/promises'
 import path from 'path'
 import { existsSync } from 'fs'
-import { exec, spawn } from 'child_process'
+import { exec, execFile, spawn } from 'child_process'
 import { promisify } from 'util'
 import { createHash } from 'crypto'
 import os from 'os'
+import { isRunningAsAdmin as nativeIsRunningAsAdmin } from '@uruhalushia/sparkle-native'
 import { setNotQuitDialog, mainWindow } from '..'
 import { initAppProxy, stopAppProxy } from '../sys/appProxy'
 import { triggerSysProxy } from '../sys/sysproxy'
@@ -96,8 +97,55 @@ async function ensureWindowsInstallerTempSpace(): Promise<void> {
   await ensureFreeSpace(tempDir, WINDOWS_INSTALLER_MIN_TEMP_SPACE_BYTES, '临时目录空间不足')
 }
 
+const execFilePromise = promisify(execFile)
+
+async function launchWindowsInstaller(installerPath: string): Promise<void> {
+  const args = ['/S', '--updated', '--force-run']
+  let runningAsAdmin: boolean
+  try {
+    runningAsAdmin = nativeIsRunningAsAdmin()
+  } catch {
+    runningAsAdmin = false
+  }
+
+  if (runningAsAdmin) {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(installerPath, args, {
+        detached: true,
+        stdio: 'ignore'
+      })
+      child.once('error', reject)
+      child.once('spawn', () => {
+        child.unref()
+        resolve()
+      })
+    })
+    return
+  }
+
+  await execFilePromise(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-WindowStyle',
+      'Hidden',
+      '-Command',
+      "Start-Process -FilePath $env:SPARKLE_UPDATE_EXE -ArgumentList @('/S','--updated','--force-run') -Verb RunAs"
+    ],
+    {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        SPARKLE_UPDATE_EXE: installerPath
+      }
+    }
+  )
+}
+
 export async function downloadAndInstallUpdate(version: string, tag?: string): Promise<void> {
   let appUpdateInstalling = false
+  let fileVerified = false
   let sysProxyPaused = false
   const pauseSysProxy = async (): Promise<void> => {
     sysProxyPaused = true
@@ -202,6 +250,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
       await rm(path.join(dataDir(), file), { force: true })
       throw new Error(`SHA-256 校验失败：本地哈希 ${localHash} 与预期 ${expectedHash} 不符`)
     }
+    fileVerified = true
 
     mainWindow?.webContents.send('update-status', {
       downloading: false,
@@ -213,10 +262,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
       await stopAppProxy().catch(() => {})
       await pauseSysProxy()
       await pauseServiceFallbackForAppUpdate()
-      spawn(path.join(dataDir(), file), ['/S', '--updated', '--force-run'], {
-        detached: true,
-        stdio: 'ignore'
-      }).unref()
+      await launchWindowsInstaller(path.join(dataDir(), file))
       appUpdateInstalling = true
     }
     if (!systemCoreOnlyBuild && file.endsWith('.7z')) {
@@ -264,7 +310,9 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
       await resumeSysProxy()
       await initAppProxy().catch(() => {})
     }
-    await rm(path.join(dataDir(), file), { force: true })
+    if (!fileVerified) {
+      await rm(path.join(dataDir(), file), { force: true })
+    }
     if (axios.isCancel(e)) {
       mainWindow?.webContents.send('update-status', {
         downloading: false,

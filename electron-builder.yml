@@ -1,6 +1,6 @@
 appId: sparklepro.app
 productName: SparklePro
-buildNumber: '02'
+buildNumber: '03'
 directories:
   buildResources: build
 files:
