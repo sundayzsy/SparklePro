@@ -60,13 +60,18 @@ jobs:
           $buildNum = if ($Matches[2]) { $Matches[2] } else { '01' }
           $tag = if ($env:INPUT_TAG) { $env:INPUT_TAG.Trim() } else { $full }
 
+          $env:SPARKLE_BASE_VERSION = $base
+          $env:SPARKLE_FULL_VERSION = $full
           @'
           const fs = require('fs');
           const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-          p.version = process.argv[1];
-          p.proVersion = process.argv[2];
+          const base = process.env.SPARKLE_BASE_VERSION;
+          const full = process.env.SPARKLE_FULL_VERSION;
+          if (!base || !/^\d+\.\d+\.\d+$/.test(base)) throw new Error('Bad base version: ' + base);
+          p.version = base;
+          p.proVersion = full;
           fs.writeFileSync('package.json', JSON.stringify(p, null, 2) + '\n');
-          '@ | node - "$base" "$full"
+          '@ | node
 
           $eb = Get-Content electron-builder.yml -Raw
           if ($eb -match '(?m)^buildNumber:') {
@@ -124,9 +129,11 @@ jobs:
         run: |
           $archive = Get-ChildItem dist/*-portable.7z | Select-Object -First 1
           if (-not $archive) { throw 'portable.7z not found in dist/' }
+          $sevenZip = if (Get-Command 7z -ErrorAction SilentlyContinue) { '7z' } else { 'extra/files/7za.exe' }
           Set-Content -Path PORTABLE -Value '' -NoNewline
-          7z a -y $archive.FullName PORTABLE
-          $listing = 7z l $archive.FullName
+          & $sevenZip a -y $archive.FullName PORTABLE
+          if ($LASTEXITCODE -ne 0) { throw "7z add failed with exit code $LASTEXITCODE" }
+          $listing = & $sevenZip l $archive.FullName
           if (-not ($listing | Select-String -Pattern '\bPORTABLE\b')) {
             throw 'PORTABLE marker verification failed'
           }
