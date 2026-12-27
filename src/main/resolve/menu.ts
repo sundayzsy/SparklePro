@@ -1,5 +1,7 @@
 import { app, Menu, shell, dialog } from 'electron'
 import { mainWindow } from '..'
+import { appVersion } from '../../shared/build-flags'
+import { APP_ISSUES_URL, APP_REPO_URL } from '../../shared/repo'
 import { getAppConfig } from '../config'
 import { quitWithoutCore } from '../core/manager'
 import { dataDir, logDir, mihomoCoreDir, mihomoWorkDir } from '../utils/dirs'
@@ -171,13 +173,13 @@ export async function createApplicationMenu(): Promise<void> {
         {
           label: '了解更多',
           click: () => {
-            shell.openExternal('https://github.com/xishang0128/sparkle')
+            shell.openExternal(APP_REPO_URL)
           }
         },
         {
           label: '报告问题',
           click: () => {
-            shell.openExternal('https://github.com/xishang0128/sparkle/issues')
+            shell.openExternal(APP_ISSUES_URL)
           }
         },
         { type: 'separator' },
@@ -186,9 +188,9 @@ export async function createApplicationMenu(): Promise<void> {
           click: () => {
             dialog.showMessageBox(mainWindow!, {
               type: 'info',
-              title: '关于 Sparkle',
-              message: 'Sparkle',
-              detail: `版本：${app.getVersion()}\n一个基于 Electron 的代理工具`,
+              title: '关于 SparklePro',
+              message: 'SparklePro',
+              detail: `版本：${appVersion}\n一个基于 Electron 的代理工具`,
               buttons: ['确定']
             })
           }

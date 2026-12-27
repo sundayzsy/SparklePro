@@ -6,7 +6,7 @@ import { existsSync } from 'fs'
 import { promisify } from 'util'
 import path from 'path'
 
-const appName = 'sparkle'
+const appName = 'sparkle-pro'
 
 function escapeXml(value: string): string {
   return value

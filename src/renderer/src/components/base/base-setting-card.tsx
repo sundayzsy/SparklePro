@@ -3,12 +3,15 @@ import { Card, Accordion } from '@heroui/react'
 import React from 'react'
 interface Props {
   header?: string
+  itemId?: string
+  defaultExpanded?: boolean
   children?: React.ReactNode
   className?: string
 }
 
 const SettingCard: React.FC<Props> = (props) => {
-  const { header, children, className } = props
+  const { header, itemId, defaultExpanded = false, children, className } = props
+  const accordionId = itemId || header || ''
 
   return !header ? (
     <Card className={`${className || ''} m-2`}>
@@ -17,12 +20,13 @@ const SettingCard: React.FC<Props> = (props) => {
   ) : (
     <Accordion
       allowsMultipleExpanded={false}
+      defaultExpandedKeys={defaultExpanded ? [accordionId] : undefined}
       className={`app-accordion ${className || ''} my-2`}
       hideSeparator
     >
       <Accordion.Item
         aria-label={header}
-        id={header}
+        id={accordionId}
         className="app-accordion__item data-[expanded=true]:pb-2"
       >
         {({ isExpanded }) => (

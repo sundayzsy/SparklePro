@@ -31,6 +31,7 @@ import {
 } from 'electron'
 import { dataDir, logDir, mihomoCoreDir, mihomoWorkDir } from '../utils/dirs'
 import { triggerSysProxy } from '../sys/sysproxy'
+import { isAppProxySupported, toggleAppProxy } from '../sys/appProxy'
 import { quitWithoutCore, restartCore } from '../core/manager'
 import { floatingWindow, triggerFloatingWindow } from './floatingWindow'
 import { is } from '@electron-toolkit/utils'
@@ -209,6 +210,7 @@ export const buildContextMenu = async (): Promise<Menu> => {
   const { mode, tun } = await getControledMihomoConfig()
   const {
     sysProxy,
+    appProxy,
     onlyActiveDevice = false,
     envType = process.platform === 'win32' ? ['powershell'] : ['bash'],
     autoCloseConnection,
@@ -353,6 +355,24 @@ export const buildContextMenu = async (): Promise<Menu> => {
         }
       }
     },
+    ...(isAppProxySupported()
+      ? [
+          {
+            type: 'checkbox' as const,
+            label: '应用代理',
+            checked: Boolean(appProxy?.enable),
+            click: async (item: Electron.MenuItem): Promise<void> => {
+              try {
+                await toggleAppProxy(item.checked)
+              } catch {
+                // Error already recorded in AppProxyStatus and surfaced to renderer
+              } finally {
+                ipcMain.emit('updateTrayMenu')
+              }
+            }
+          }
+        ]
+      : []),
     { type: 'separator' },
     {
       type: 'submenu',
@@ -564,7 +584,7 @@ export async function createTray(): Promise<void> {
   if (process.platform === 'win32') {
     tray = new Tray(icoIcon)
   }
-  tray?.setToolTip('Sparkle')
+  tray?.setToolTip('SparklePro')
   tray?.setIgnoreDoubleClickEvents(true)
   await updateTrayIcon()
   if (process.platform === 'darwin') {

@@ -66,12 +66,12 @@ function FindProxyForURL(url, host) {
 }
 `
 
-export function findAvailablePort(startPort: number): Promise<number> {
+export function findAvailablePort(startPort: number, host = '127.0.0.1'): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer()
     server.on('error', (err) => {
       if (startPort <= 65535) {
-        resolve(findAvailablePort(startPort + 1))
+        resolve(findAvailablePort(startPort + 1, host))
       } else {
         reject(err)
       }
@@ -81,7 +81,7 @@ export function findAvailablePort(startPort: number): Promise<number> {
         resolve(startPort)
       })
     })
-    server.listen(startPort, '127.0.0.1')
+    server.listen(startPort, host)
   })
 }
 
@@ -98,7 +98,7 @@ export async function startPacServer(): Promise<void> {
   let script = pacScript || defaultPacScript
   const { 'mixed-port': port = 7890 } = await getControledMihomoConfig()
   script = script.replaceAll('%mixed-port%', port.toString())
-  pacPort = await findAvailablePort(10000)
+  pacPort = await findAvailablePort(10000, host)
   pacServer = http
     .createServer(async (_req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/x-ns-proxy-autoconfig' })
@@ -117,7 +117,7 @@ export async function startSubStoreFrontendServer(): Promise<void> {
   const { useSubStore = true, subStoreHost = '127.0.0.1' } = await getAppConfig()
   if (!useSubStore) return
   await stopSubStoreFrontendServer()
-  subStoreFrontendPort = await findAvailablePort(14122)
+  subStoreFrontendPort = await findAvailablePort(14122, subStoreHost)
   const app = express()
   const frontendDir = subStoreFrontendDir()
   app.use(express.static(frontendDir))
@@ -125,6 +125,7 @@ export async function startSubStoreFrontendServer(): Promise<void> {
     res.sendFile('index.html', { root: frontendDir })
   })
   subStoreFrontendServer = app.listen(subStoreFrontendPort, subStoreHost)
+  subStoreFrontendServer.on('error', () => {})
 }
 
 export async function stopSubStoreFrontendServer(): Promise<void> {
@@ -147,7 +148,7 @@ export async function startSubStoreBackendServer(): Promise<void> {
   if (!useSubStore) return
   if (!useCustomSubStore) {
     await stopSubStoreBackendServer()
-    subStorePort = await findAvailablePort(38324)
+    subStorePort = await findAvailablePort(38324, subStoreHost)
     const icon = nativeImage.createFromPath(subStoreIcon)
     icon.toDataURL()
     const stdout = createLogWritable('substore')

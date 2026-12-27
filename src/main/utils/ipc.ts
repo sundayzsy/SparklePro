@@ -69,6 +69,18 @@ import {
   revokeCorePermission
 } from '../core/permission'
 import { triggerSysProxy } from '../sys/sysproxy'
+import {
+  browseAppProxyDir,
+  browseAppProxyExe,
+  getAppProxyConfig,
+  getAppProxyProfileNodes,
+  getAppProxyStatus,
+  importProxifierPpx,
+  listAppProxyProcesses,
+  saveAppProxyConfig,
+  toggleAppProxy
+} from '../sys/appProxy'
+import { appVersion } from '../../shared/build-flags'
 import { checkUpdate, downloadAndInstallUpdate, cancelUpdate } from '../resolve/autoUpdater'
 import {
   checkElevateTask,
@@ -387,7 +399,7 @@ export function registerIpcMainHandlers(): void {
   )
   handle('checkUpdate', ipcErrorWrapper(checkUpdate))
   handle('cancelUpdate', ipcErrorWrapper(cancelUpdate))
-  handle('getVersion', () => app.getVersion())
+  handle('getVersion', () => appVersion)
   handle('platform', () => process.platform)
   handle('openUWPTool', ipcErrorWrapper(openUWPTool))
   handle('setupFirewall', ipcErrorWrapper(setupFirewall))
@@ -459,7 +471,7 @@ export function registerIpcMainHandlers(): void {
   handle('applyTheme', (_e, theme) => ipcErrorWrapper(applyTheme)(theme))
   handle('copyEnv', (_e, type) => ipcErrorWrapper(copyEnv)(type))
   handle('alert', (_e, msg) => {
-    void showNotification({ title: 'Sparkle', body: msg, variant: 'danger' })
+    void showNotification({ title: 'SparklePro', body: msg, variant: 'danger' })
   })
   handle('resetAppConfig', resetAppConfig)
   handle('relaunchApp', () => {
@@ -468,6 +480,17 @@ export function registerIpcMainHandlers(): void {
     app.quit()
   })
   handle('quitWithoutCore', ipcErrorWrapper(quitWithoutCore))
+  handle('getAppProxyConfig', ipcErrorWrapper(getAppProxyConfig))
+  handle('saveAppProxyConfig', (_e, cfg) => ipcErrorWrapper(saveAppProxyConfig)(cfg))
+  handle('toggleAppProxy', (_e, enable: boolean) => ipcErrorWrapper(toggleAppProxy)(enable))
+  handle('getAppProxyStatus', ipcErrorWrapper(getAppProxyStatus))
+  handle('getAppProxyProfileNodes', ipcErrorWrapper(getAppProxyProfileNodes))
+  handle('listAppProxyProcesses', ipcErrorWrapper(listAppProxyProcesses))
+  handle('importProxifierPpx', (_e, filePath?: string) =>
+    ipcErrorWrapper(importProxifierPpx)(filePath)
+  )
+  handle('browseAppProxyExe', ipcErrorWrapper(browseAppProxyExe))
+  handle('browseAppProxyDir', ipcErrorWrapper(browseAppProxyDir))
   handle('startNetworkDetection', ipcErrorWrapper(startNetworkDetection))
   handle('stopNetworkDetection', ipcErrorWrapper(stopNetworkDetection))
   handle('quitApp', () => app.quit())

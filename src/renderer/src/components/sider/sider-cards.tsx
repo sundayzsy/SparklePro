@@ -16,7 +16,8 @@ import DNSCard from './dns-card'
 import LogCard from './log-card'
 import MihomoCoreCard from './mihomo-core-card'
 import GatewayCard from './gateway-card'
-import { supportsGateway } from '@renderer/utils/init'
+import AppProxySwitcher from './app-proxy-switcher'
+import { supportsAppProxy, supportsGateway } from '@renderer/utils/init'
 import OverrideCard from './override-card'
 import ProfileCard from './profile-card'
 import ProxyCard from './proxy-card'
@@ -62,6 +63,7 @@ const defaultSiderOrder = [
 const siderCardRouteMap = {
   'sysproxy-card': '/sysproxy',
   'tun-card': '/tun',
+  'app-proxy-card': '/app-proxy',
   'profile-card': '/profiles',
   'proxy-card': '/proxies',
   'mihomo-core-card': '/mihomo',
@@ -83,6 +85,7 @@ const siderCardSelector = Object.keys(siderCardRouteMap)
 const componentMap = {
   sysproxy: SysproxySwitcher,
   tun: TunSwitcher,
+  appProxy: AppProxySwitcher,
   profile: ProfileCard,
   proxy: ProxyCard,
   mihomo: MihomoCoreCard,
@@ -109,9 +112,20 @@ export default function SiderCards({
   const { appConfig, patchAppConfig } = useAppConfig()
   const siderOrder = useMemo(() => {
     const saved = appConfig?.siderOrder ?? defaultSiderOrder
-    return supportsGateway && !saved.includes('gateway')
+    let next = supportsGateway && !saved.includes('gateway')
       ? [...saved, 'gateway']
       : saved.filter((key) => key !== 'gateway' || supportsGateway)
+    if (supportsAppProxy && !next.includes('appProxy')) {
+      const tunIdx = next.indexOf('tun')
+      if (tunIdx >= 0) {
+        next = [...next.slice(0, tunIdx + 1), 'appProxy', ...next.slice(tunIdx + 1)]
+      } else {
+        next = ['appProxy', ...next]
+      }
+    } else if (!supportsAppProxy) {
+      next = next.filter((key) => key !== 'appProxy')
+    }
+    return next
   }, [appConfig?.siderOrder])
   const [order, setOrder] = useState(siderOrder)
   const gridRef = useRef<HTMLDivElement>(null)

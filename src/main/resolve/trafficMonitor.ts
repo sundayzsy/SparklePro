@@ -4,8 +4,9 @@ import { dataDir, resourcesFilesDir } from '../utils/dirs'
 import path from 'path'
 import { existsSync } from 'fs'
 import { readFile, rm, writeFile } from 'fs/promises'
+import { appendAppLog } from '../utils/log'
 
-let child: ChildProcess
+let child: ChildProcess | undefined
 
 export async function startMonitor(detached = false): Promise<void> {
   if (process.platform !== 'win32') return
@@ -22,21 +23,35 @@ export async function startMonitor(detached = false): Promise<void> {
   await stopMonitor()
   const { showTraffic = false } = await getAppConfig()
   if (!showTraffic) return
-  child = spawn(path.join(resourcesFilesDir(), 'TrafficMonitor/TrafficMonitor.exe'), [], {
+  const proc = spawn(path.join(resourcesFilesDir(), 'TrafficMonitor/TrafficMonitor.exe'), [], {
     cwd: path.join(resourcesFilesDir(), 'TrafficMonitor'),
     detached: detached,
     stdio: detached ? 'ignore' : undefined
   })
-  if (detached) {
-    if (child && child.pid) {
-      await writeFile(path.join(dataDir(), 'monitor.pid'), child.pid.toString())
+  proc.on('error', (err) => {
+    if (child === proc) {
+      child = undefined
     }
-    child.unref()
+    void appendAppLog(`[TrafficMonitor]: start failed (requires admin if EACCES): ${err}\n`).catch(
+      () => {}
+    )
+  })
+  child = proc
+  if (detached) {
+    if (proc && proc.pid) {
+      await writeFile(path.join(dataDir(), 'monitor.pid'), proc.pid.toString())
+    }
+    proc.unref()
   }
 }
 
 async function stopMonitor(): Promise<void> {
   if (child) {
-    child.kill('SIGINT')
+    try {
+      child.kill('SIGINT')
+    } catch {
+      // ignore
+    }
+    child = undefined
   }
 }

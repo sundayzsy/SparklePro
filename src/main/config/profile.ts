@@ -112,6 +112,21 @@ export async function refreshProfileItem(item: Partial<ProfileItem>): Promise<Pr
 
   if (!config.current) {
     await changeCurrentProfile(newItem.id)
+  } else if (config.current !== newItem.id) {
+    const appCfg = await getAppConfig().catch(() => undefined)
+    const referencedByAppProxy = Boolean(
+      appCfg?.appProxy?.enable &&
+        appCfg.appProxy.rules?.some(
+          (r) =>
+            r.enabled &&
+            r.action === 'proxy' &&
+            r.outboundMode === 'node' &&
+            r.outboundProfileId === newItem.id
+        )
+    )
+    if (referencedByAppProxy) {
+      await restartCore()
+    }
   }
   return newItem
 }
@@ -119,7 +134,7 @@ export async function refreshProfileItem(item: Partial<ProfileItem>): Promise<Pr
 export async function removeProfileItem(id: string): Promise<void> {
   const config = await getProfileConfig()
   config.items = config.items?.filter((item) => item.id !== id)
-  let shouldRestart = false
+  let shouldRestart: boolean
   if (config.current === id) {
     shouldRestart = true
     if (config.items.length > 0) {
@@ -127,6 +142,18 @@ export async function removeProfileItem(id: string): Promise<void> {
     } else {
       config.current = undefined
     }
+  } else {
+    const appCfg = await getAppConfig().catch(() => undefined)
+    shouldRestart = Boolean(
+      appCfg?.appProxy?.enable &&
+        appCfg.appProxy.rules?.some(
+          (r) =>
+            r.enabled &&
+            r.action === 'proxy' &&
+            r.outboundMode === 'node' &&
+            r.outboundProfileId === id
+        )
+    )
   }
   await setProfileConfig(config)
   if (existsSync(profilePath(id))) {

@@ -44,7 +44,11 @@ import {
   type AppNotificationPayload,
   type AppNotificationVariant
 } from '../utils/notification'
-import { createCoreHookWaiter, createCoreStartupHook } from './startupHook'
+import {
+  createCoreHookWaiter,
+  createCoreStartupHook,
+  type CoreStartupHook
+} from './startupHook'
 import { stopChildProcess } from './process-control'
 import { recoverDNS, setPublicDNS, startNetworkDetectionController } from './network'
 import { checkProfile } from './profile-check'
@@ -64,6 +68,7 @@ import {
   notifyCoreStarted,
   notifyCoreStopped
 } from '../resolve/webhook'
+import { prepareAppProxyForLightweightCore, syncAppProxyWithCore } from '../sys/appProxy'
 
 const ctlParam = process.platform === 'win32' ? '-ext-ctl-pipe' : '-ext-ctl-unix'
 
@@ -219,6 +224,14 @@ async function startMihomoApiStreams(): Promise<void> {
   directCoreState.retry = 10
 }
 
+export function getDirectCorePid(): number | undefined {
+  const child = directCoreState.child
+  if (child?.pid && child.exitCode === null && child.signalCode === null) {
+    return child.pid
+  }
+  return undefined
+}
+
 async function completeCoreInitialization(
   logLevel?: LogLevel,
   child?: ChildProcess
@@ -256,6 +269,7 @@ async function completeCoreInitialization(
 
   await Promise.all(tasks)
   setMihomoLogSource('ws')
+  void syncAppProxyWithCore().catch(() => {})
 }
 
 async function waitForMihomoReady(): Promise<void> {
@@ -415,10 +429,14 @@ export async function startCore(detached = false): Promise<Promise<void>[]> {
   })
 
   let initialized = false
-  const coreHook =
-    !useServiceCore && !detached && coreStartupMode === 'post-up'
-      ? await createCoreStartupHook()
-      : undefined
+  let coreHook: CoreStartupHook | undefined
+  if (!useServiceCore && !detached && coreStartupMode === 'post-up') {
+    try {
+      coreHook = await createCoreStartupHook()
+    } catch (error) {
+      await appendAppLog(`[Manager]: post-up hook unavailable, fallback to log mode: ${error}\n`)
+    }
+  }
   const hookWaiter = coreHook ? createCoreHookWaiter(coreHook) : undefined
   if (coreHook) {
     await appendAppLog(
@@ -831,6 +849,7 @@ export async function keepCoreAlive(): Promise<void> {
 
 export async function quitWithoutCore(): Promise<void> {
   await keepCoreAlive()
+  await prepareAppProxyForLightweightCore()
   await startMonitor(true)
   emitWebhook('application', 'app.quit', { keepCore: true })
   await flushWebhooks()

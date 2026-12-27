@@ -5,6 +5,7 @@ import { getAppConfig } from './config'
 import { quitWithoutCore, startCore, stopCore } from './core/manager'
 import { stopNetworkDetection } from './core/network'
 import { disableSysProxySync, triggerSysProxy } from './sys/sysproxy'
+import { initAppProxy, stopAppProxy } from './sys/appProxy'
 import icon from '../../resources/icon.png?asset'
 import { createTray } from './resolve/tray'
 import { createApplicationMenu } from './resolve/menu'
@@ -171,7 +172,7 @@ initAppQuitLifecycle({
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
   // Set app user model id for windows
-  electronApp.setAppUserModelId('sparkle.app')
+  electronApp.setAppUserModelId('sparklepro.app')
   let appConfig: AppConfig
   try {
     appConfig = await initPromise
@@ -209,8 +210,6 @@ app.whenReady().then(async () => {
     }
   })()
 
-  runStartupTask('traffic monitor', startMonitor())
-
   await createWindowPromise
 
   const uiTasks: Promise<void>[] = [initShortcut()]
@@ -227,6 +226,8 @@ app.whenReady().then(async () => {
     if (coreStarted) {
       mainWindow?.webContents.send('core-started')
     }
+    runStartupTask('traffic monitor', startMonitor())
+    runStartupTask('app proxy', initAppProxy())
   })
 
   app.on('activate', function () {
@@ -303,6 +304,7 @@ export async function createWindow(appConfig?: AppConfig): Promise<void> {
 
     mainWindow.on('session-end', async () => {
       stopNetworkDetection()
+      await stopAppProxy()
       disableSysProxySync(true)
       await triggerSysProxy(false, false, true)
       await stopCore()

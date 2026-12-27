@@ -20,12 +20,63 @@ import { deepMerge } from '../utils/merge'
 import vm from 'vm'
 import { existsSync, writeFileSync } from 'fs'
 import path from 'path'
+import {
+  normalizeAppProxyConfig,
+  synthesizeAppProxyWorkProfile,
+  type ExternalAppProxyProfile,
+  type WorkProfileSynthesisResult
+} from '../sys/appProxyConfig'
+
+export async function loadAppProxyExtraProfiles(
+  rawCfg?: Partial<AppProxyConfig>,
+  currentProfileId?: string
+): Promise<Map<string, ExternalAppProxyProfile>> {
+  const result = new Map<string, ExternalAppProxyProfile>()
+  const cfg = normalizeAppProxyConfig(rawCfg)
+  if (!cfg.enable) return result
+
+  const neededIds = new Set<string>()
+  for (const rule of cfg.rules) {
+    if (
+      rule.enabled &&
+      rule.action === 'proxy' &&
+      rule.outboundMode === 'node' &&
+      rule.outboundProfileId &&
+      rule.outboundProfileId !== currentProfileId
+    ) {
+      neededIds.add(rule.outboundProfileId)
+    }
+  }
+  if (neededIds.size === 0) return result
+
+  await Promise.all(
+    Array.from(neededIds).map(async (pid) => {
+      try {
+        const item = await getProfileItem(pid)
+        if (!item) return
+        const rawStr = await getProfileStr(pid)
+        const parsed = parseYaml<MihomoConfig>(rawStr)
+        if (parsed && typeof parsed === 'object') {
+          result.set(pid, {
+            id: pid,
+            name: item.name || pid,
+            profile: parsed
+          })
+        }
+      } catch {
+        // Leave missing so synthesizeAppProxyWorkProfile reports missingTargets cleanly.
+      }
+    })
+  )
+  return result
+}
 
 let runtimeConfigStr: string,
   rawProfileStr: string,
   currentProfileStr: string,
   overrideProfileStr: string,
-  runtimeConfig: MihomoConfig
+  runtimeConfig: MihomoConfig,
+  lastAppProxySynthesis: WorkProfileSynthesisResult | undefined
 
 export async function generateProfile(): Promise<void> {
   const [profileConfig, appConfig, controledMihomoConfig] = await Promise.all([
@@ -63,12 +114,28 @@ export async function generateProfile(): Promise<void> {
 
   runtimeConfig = profile
   runtimeConfigStr = stringifyYaml(profile)
+  let workConfigStr = runtimeConfigStr
+  if (process.platform === 'win32' && process.arch === 'x64') {
+    const extraProfiles = await loadAppProxyExtraProfiles(appConfig.appProxy, current)
+    const synthesis = synthesizeAppProxyWorkProfile(
+      profile,
+      appConfig.appProxy,
+      extraProfiles,
+      current
+    )
+    lastAppProxySynthesis = synthesis
+    if (synthesis.listenerSignature) {
+      workConfigStr = stringifyYaml(synthesis.workProfile)
+    }
+  } else {
+    lastAppProxySynthesis = undefined
+  }
   if (diffWorkDir) {
     await prepareProfileWorkDir(current)
   }
   await writeFile(
     diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work'),
-    runtimeConfigStr
+    workConfigStr
   )
 }
 
@@ -422,4 +489,8 @@ export async function getOverrideProfileStr(): Promise<string> {
 
 export async function getRuntimeConfig(): Promise<MihomoConfig> {
   return runtimeConfig
+}
+
+export function getLastAppProxySynthesis(): WorkProfileSynthesisResult | undefined {
+  return lastAppProxySynthesis
 }

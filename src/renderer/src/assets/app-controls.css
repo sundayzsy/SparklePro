@@ -374,6 +374,19 @@
     min-width: 2rem;
     padding-inline: 0.5rem;
   }
+  .tabs--auto {
+    width: fit-content;
+    max-width: 100%;
+  }
+  .tabs--auto .tabs__list {
+    width: max-content;
+    min-width: 0;
+  }
+  .tabs--auto .tabs__tab {
+    flex: 0 0 auto;
+    width: auto;
+    padding-inline: 0.75rem;
+  }
   .tabs .tabs__list[data-orientation='vertical'] .tabs__tab {
     flex: none;
     width: 100%;

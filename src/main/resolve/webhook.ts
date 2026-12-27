@@ -1,7 +1,7 @@
-import { app } from 'electron'
 import axios from 'axios'
 import { randomUUID } from 'crypto'
 import { AsyncLocalStorage } from 'async_hooks'
+import { appVersion } from '../../shared/build-flags'
 import { getAppConfig } from '../config/app'
 import { appendAppLog } from '../utils/log'
 
@@ -119,7 +119,7 @@ export function emitWebhook(
     sequence: ++sequence,
     timestamp: new Date().toISOString(),
     name: '',
-    version: app.getVersion(),
+    version: appVersion,
     platform: process.platform,
     category,
     action,
@@ -178,7 +178,7 @@ export async function testWebhook(config: WebhookTarget): Promise<void> {
     sequence: ++sequence,
     timestamp: new Date().toISOString(),
     name: config.name ?? '',
-    version: app.getVersion(),
+    version: appVersion,
     platform: process.platform,
     category: 'application',
     action: 'webhook.test',

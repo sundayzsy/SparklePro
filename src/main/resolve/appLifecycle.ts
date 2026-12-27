@@ -2,6 +2,7 @@ import { app, ipcMain, powerMonitor, type BrowserWindow, type IpcMainEvent } fro
 import { stopCore } from '../core/manager'
 import { stopNetworkDetection } from '../core/network'
 import { disableSysProxySync, triggerSysProxy } from '../sys/sysproxy'
+import { stopAppProxy } from '../sys/appProxy'
 import { appendAppLog } from '../utils/log'
 import { emitWebhook, flushWebhooks } from './webhook'
 
@@ -71,6 +72,13 @@ async function cleanupBeforeExit(useRegistry: boolean): Promise<void> {
   }
 
   await Promise.all([
+    (async (): Promise<void> => {
+      try {
+        await stopAppProxy()
+      } catch (error) {
+        await appendAppLog(`[App]: stop app proxy before exit failed, ${error}\n`)
+      }
+    })(),
     (async (): Promise<void> => {
       try {
         await triggerSysProxy(false, false, useRegistry)

@@ -67,7 +67,7 @@ export async function setupFirewall(): Promise<void> {
     setupFirewallRules([
       { name: 'mihomo', applicationPath: mihomoCorePath('mihomo') },
       { name: 'mihomo-alpha', applicationPath: mihomoCorePath('mihomo-alpha') },
-      { name: 'Sparkle', applicationPath: exePath() }
+      { name: 'SparklePro', applicationPath: exePath() }
     ])
   }
 }
@@ -126,7 +126,7 @@ function prepareElevateTaskFile(): string {
 export function createElevateTaskSync(): void {
   const taskFilePath = prepareElevateTaskFile()
   execSync(
-    `%SystemRoot%\\System32\\schtasks.exe /create /tn "sparkle-run" /xml "${taskFilePath}" /f`
+    `%SystemRoot%\\System32\\schtasks.exe /create /tn "sparkle-pro-run" /xml "${taskFilePath}" /f`
   )
 }
 
@@ -135,7 +135,7 @@ export async function createElevateTask(): Promise<void> {
   await execWithElevation('schtasks.exe', [
     '/create',
     '/tn',
-    'sparkle-run',
+    'sparkle-pro-run',
     '/xml',
     taskFilePath,
     '/f'
@@ -144,7 +144,7 @@ export async function createElevateTask(): Promise<void> {
 
 export async function deleteElevateTask(): Promise<void> {
   try {
-    execSync(`%SystemRoot%\\System32\\schtasks.exe /delete /tn "sparkle-run" /f`)
+    execSync(`%SystemRoot%\\System32\\schtasks.exe /delete /tn "sparkle-pro-run" /f`)
   } catch {
     // ignore
   }
@@ -152,7 +152,7 @@ export async function deleteElevateTask(): Promise<void> {
 
 export async function checkElevateTask(): Promise<boolean> {
   try {
-    execSync(`%SystemRoot%\\System32\\schtasks.exe /query /tn "sparkle-run"`, { stdio: 'pipe' })
+    execSync(`%SystemRoot%\\System32\\schtasks.exe /query /tn "sparkle-pro-run"`, { stdio: 'pipe' })
     return true
   } catch {
     return false

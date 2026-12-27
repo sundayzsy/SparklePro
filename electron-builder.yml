@@ -1,5 +1,6 @@
-appId: sparkle.app
-productName: Sparkle
+appId: sparklepro.app
+productName: SparklePro
+buildNumber: '01'
 directories:
   buildResources: build
 files:
@@ -9,6 +10,10 @@ files:
   - '!images/*'
   - '!scripts/*'
   - '!extra/*'
+  - '!native/*'
+  - '!dist/*'
+  - '!.trellis/*'
+  - '!.agents/*'
   - '!tailwind.config.js'
   - '!postcss.config.js'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
@@ -19,7 +24,7 @@ extraResources:
   - from: './extra/'
     to: ''
 protocols:
-  name: 'Sparkle URI Scheme'
+  name: 'SparklePro URI Scheme'
   schemes:
     - 'clash'
     - 'mihomo'
@@ -28,9 +33,9 @@ win:
   target:
     - nsis
     - 7z
-  artifactName: ${name}-windows-${version}-${arch}-portable.${ext}
+  artifactName: ${name}-windows-${buildVersion}-${arch}-portable.${ext}
 nsis:
-  artifactName: ${name}-windows-${version}-${arch}-setup.${ext}
+  artifactName: ${name}-windows-${buildVersion}-${arch}-setup.${ext}
   uninstallDisplayName: ${productName}
   allowToChangeInstallationDirectory: true
   oneClick: false
@@ -57,7 +62,7 @@ pkg:
 linux:
   desktop:
     entry:
-      Name: Sparkle
+      Name: SparklePro
       MimeType: 'x-scheme-handler/clash;x-scheme-handler/mihomo;x-scheme-handler/sparkle'
   target:
     - deb

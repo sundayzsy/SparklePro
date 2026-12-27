@@ -1,7 +1,9 @@
 import { useEffect } from 'react'
 import { onInitialContentReady } from '@renderer/utils/startup'
-import { supportsGateway } from '@renderer/utils/init'
+import { supportsAppProxy, supportsGateway } from '@renderer/utils/init'
 import { createPreloadablePage } from './preloadable-page'
+
+const AppProxyPage = createPreloadablePage(() => import('@renderer/pages/app-proxy'))
 
 const OverridePage = createPreloadablePage(() => import('@renderer/pages/override'))
 const ProxiesPage = createPreloadablePage(() => import('@renderer/pages/proxies'))
@@ -28,6 +30,7 @@ export const Logs = LogsPage.Page
 export const Connections = ConnectionsPage.Page
 export const Mihomo = MihomoPage.Page
 export const Gateway = GatewayPage.Page
+export const AppProxy = AppProxyPage.Page
 export const Sysproxy = SysproxyPage.Page
 export const Tun = TunPage.Page
 export const Resources = ResourcesPage.Page
@@ -44,6 +47,7 @@ const remainingPageLoaders: Array<() => Promise<unknown>> = [
   RulesPage.preload,
   MihomoPage.preload,
   ...(supportsGateway ? [GatewayPage.preload] : []),
+  ...(supportsAppProxy ? [AppProxyPage.preload] : []),
   SysproxyPage.preload,
   TunPage.preload,
   DNSPage.preload,

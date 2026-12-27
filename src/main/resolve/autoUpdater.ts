@@ -18,13 +18,14 @@ import {
   pauseServiceFallbackForAppUpdate
 } from '../service/fallback'
 import { appendAppLog } from '../utils/log'
-import { systemCoreOnlyBuild } from '../../shared/build-flags'
+import { appVersion, systemCoreOnlyBuild } from '../../shared/build-flags'
+import { APP_RELEASES_URL, APP_REPO_SLUG } from '../../shared/repo'
 
 let downloadCancelToken: CancelTokenSource | null = null
 const WINDOWS_INSTALLER_MIN_TEMP_SPACE_BYTES = 1024 * 1024 * 1024
 const UPDATE_MANIFEST_URLS: Record<AppUpdateChannel, string> = {
-  stable: 'https://github.com/xishang0128/sparkle/releases/latest/download/latest.yml',
-  rolling: 'https://github.com/xishang0128/sparkle/releases/download/rolling/latest.yml'
+  stable: `${APP_RELEASES_URL}/latest/download/latest.yml`,
+  rolling: `${APP_RELEASES_URL}/download/rolling/latest.yml`
 }
 
 function getGitHubAuthHeaders(token?: string): Record<string, string> {
@@ -67,7 +68,7 @@ export async function checkUpdate(): Promise<AppVersion | undefined> {
     responseType: 'text'
   })
   const latest = parseYaml<AppVersion>(res.data)
-  const currentVersion = app.getVersion()
+  const currentVersion = appVersion
   if (latest.version !== currentVersion) {
     return latest
   } else {
@@ -118,12 +119,12 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
   const { 'mixed-port': mixedPort = 7890 } = await getControledMihomoConfig()
   const { githubToken } = await getAppConfig()
   const releaseTag = resolveReleaseTag(version, tag)
-  const baseUrl = `https://github.com/xishang0128/sparkle/releases/download/${releaseTag}/`
+  const baseUrl = `${APP_RELEASES_URL}/download/${releaseTag}/`
   const fileMap: Record<string, string> = {
-    'win32-x64': `sparkle-windows-${version}-x64-setup.exe`,
-    'win32-arm64': `sparkle-windows-${version}-arm64-setup.exe`,
-    'darwin-x64': `sparkle-macos-${version}-x64.pkg`,
-    'darwin-arm64': `sparkle-macos-${version}-arm64.pkg`
+    'win32-x64': `sparkle-pro-windows-${version}-x64-setup.exe`,
+    'win32-arm64': `sparkle-pro-windows-${version}-arm64-setup.exe`,
+    'darwin-x64': `sparkle-pro-macos-${version}-x64.pkg`,
+    'darwin-arm64': `sparkle-pro-macos-${version}-arm64.pkg`
   }
   let file = fileMap[`${process.platform}-${process.arch}`]
   if (isPortable()) {
@@ -134,7 +135,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
   }
   downloadCancelToken = axios.CancelToken.source()
 
-  const apiUrl = `https://api.github.com/repos/xishang0128/sparkle/releases/tags/${releaseTag}`
+  const apiUrl = `https://api.github.com/repos/${APP_REPO_SLUG}/releases/tags/${releaseTag}`
   const apiRequestConfig: AxiosRequestConfig = {
     headers: {
       Accept: 'application/vnd.github.v3+json',

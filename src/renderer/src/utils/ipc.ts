@@ -45,6 +45,44 @@ export async function setLanternGatewayDevices(macs: string[]): Promise<LanternS
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('setLanternGatewayDevices', macs))
 }
 
+export async function getAppProxyConfig(): Promise<AppProxyConfig> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('getAppProxyConfig'))
+}
+
+export async function saveAppProxyConfig(
+  cfg: Partial<AppProxyConfig>
+): Promise<AppProxyApplyResult> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('saveAppProxyConfig', cfg))
+}
+
+export async function toggleAppProxy(enable: boolean): Promise<AppProxyApplyResult> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('toggleAppProxy', enable))
+}
+
+export async function getAppProxyStatus(): Promise<AppProxyStatus> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('getAppProxyStatus'))
+}
+
+export async function getAppProxyProfileNodes(): Promise<AppProxyProfileNodeSource[]> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('getAppProxyProfileNodes'))
+}
+
+export async function listAppProxyProcesses(): Promise<AppProxyRunningProcess[]> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('listAppProxyProcesses'))
+}
+
+export async function importProxifierPpx(filePath?: string): Promise<AppProxyPpxImportResult> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('importProxifierPpx', filePath))
+}
+
+export async function browseAppProxyExe(): Promise<string | null> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('browseAppProxyExe'))
+}
+
+export async function browseAppProxyDir(): Promise<string | null> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('browseAppProxyDir'))
+}
+
 export async function mihomoConfig(): Promise<ControllerConfigs> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('mihomoConfig'))
 }

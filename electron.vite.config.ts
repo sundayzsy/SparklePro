@@ -1,12 +1,20 @@
+import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { systemCoreDefaultPath, systemCoreOnlyBuild, systemServicePath } from './scripts/build-env'
 
+const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf-8')) as {
+  version: string
+  proVersion?: string
+}
+const appVersion = pkg.proVersion?.trim() || pkg.version
+
 const buildDefines = {
   __SPARKLE_SYSTEM_CORE_PATH__: JSON.stringify(systemCoreDefaultPath),
-  __SPARKLE_SYSTEM_SERVICE_PATH__: JSON.stringify(systemServicePath)
+  __SPARKLE_SYSTEM_SERVICE_PATH__: JSON.stringify(systemServicePath),
+  __SPARKLE_APP_VERSION__: JSON.stringify(appVersion)
 }
 const omitExternalRendererResources = {
   name: 'omit-external-renderer-resources',

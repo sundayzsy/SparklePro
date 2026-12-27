@@ -76,12 +76,42 @@ export function resourcesFilesDir(): string {
   return path.join(resourcesDir(), 'files')
 }
 
+export function appProxyDir(): string {
+  return path.join(resourcesDir(), 'app-proxy')
+}
+
+export function appProxyBinPath(): string {
+  return path.join(appProxyDir(), 'sparkle-app-proxy.exe')
+}
+
+export function appProxyDllPath(): string {
+  return path.join(appProxyDir(), 'WinDivert.dll')
+}
+
+export function appProxySysPath(): string {
+  return path.join(appProxyDir(), 'WinDivert64.sys')
+}
+
+export function appProxyStatePath(): string {
+  return path.join(dataDir(), 'app-proxy-state.json')
+}
+
+export function appProxyRuntimeConfigPath(): string {
+  return path.join(dataDir(), 'app-proxy-runtime.json')
+}
+
+export function appProxyLogPath(): string {
+  return datedLogPath('app-proxy')
+}
+
 export function themesDir(): string {
   return path.join(dataDir(), 'themes')
 }
 
 export function mihomoIpcPath(): string {
   if (process.platform === 'win32') {
+    // Keep upstream pipe name so prebuilt TrafficMonitor\plugins\Sparkle.dll works
+    // in both normal UI mode and autoLightweightMode: core (detached Mihomo).
     return '\\\\.\\pipe\\Sparkle\\mihomo'
   }
   const { core = 'mihomo' } = getAppConfigSync()

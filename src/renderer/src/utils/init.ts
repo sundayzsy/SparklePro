@@ -15,7 +15,9 @@ import { getVersion } from './ipc'
 // }
 
 export const platform: NodeJS.Platform = window.api.platform
+export const arch: NodeJS.Architecture = window.api.arch
 export const supportsGateway = platform === 'linux' || platform === 'darwin'
+export const supportsAppProxy = platform === 'win32' && arch === 'x64'
 export let version: string = ''
 
 export async function init(): Promise<void> {

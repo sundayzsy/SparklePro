@@ -1,5 +1,7 @@
 import fs from 'fs'
 import AdmZip from 'adm-zip'
+import crypto from 'crypto'
+import { execFileSync } from 'child_process'
 import path from 'path'
 import zlib from 'zlib'
 import { extract } from 'tar'
@@ -404,6 +406,70 @@ const resolveSubstoreFrontend = async () => {
 
   console.log(`[INFO]: sub-store-frontend finished`)
 }
+const WINDIVERT_URL =
+  'https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip'
+const WINDIVERT_ZIP_SHA256 = '63cb41763bb4b20f600b6de04e991a9c2be73279e317d4d82f237b150c5f3f15'
+const WINDIVERT_SYS_SHA256 = '8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2'
+const WINDIVERT_DLL_SHA256 = 'c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2'
+
+function sha256File(filePath: string): string {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex')
+}
+
+const resolveAppProxy = async () => {
+  const outDir = path.join(cwd, 'extra', 'app-proxy')
+  if (platform !== 'win32' || arch !== 'x64') {
+    if (fs.existsSync(outDir)) {
+      fs.rmSync(outDir, { recursive: true, force: true })
+    }
+    return
+  }
+
+  fs.mkdirSync(outDir, { recursive: true })
+  const sysPath = path.join(outDir, 'WinDivert64.sys')
+  const dllPath = path.join(outDir, 'WinDivert.dll')
+  const licPath = path.join(outDir, 'LICENSE-WinDivert.txt')
+
+  const needDriver =
+    !fs.existsSync(sysPath) ||
+    !fs.existsSync(dllPath) ||
+    sha256File(sysPath) !== WINDIVERT_SYS_SHA256 ||
+    sha256File(dllPath) !== WINDIVERT_DLL_SHA256
+
+  if (needDriver) {
+    const tempDir = path.join(TEMP_DIR, 'windivert')
+    const tempZip = path.join(tempDir, 'WinDivert-2.2.2-A.zip')
+    fs.mkdirSync(tempDir, { recursive: true })
+    if (!fs.existsSync(tempZip) || sha256File(tempZip) !== WINDIVERT_ZIP_SHA256) {
+      await downloadFile(WINDIVERT_URL, tempZip)
+    }
+    const zipHash = sha256File(tempZip)
+    if (zipHash !== WINDIVERT_ZIP_SHA256) {
+      throw new Error(`WinDivert-2.2.2-A.zip sha256 mismatch: ${zipHash}`)
+    }
+    const zip = new AdmZip(tempZip)
+    const extractDir = path.join(tempDir, 'extracted')
+    zip.extractAllTo(extractDir, true)
+    const root = path.join(extractDir, 'WinDivert-2.2.2-A')
+    fs.copyFileSync(path.join(root, 'x64', 'WinDivert64.sys'), sysPath)
+    fs.copyFileSync(path.join(root, 'x64', 'WinDivert.dll'), dllPath)
+    fs.copyFileSync(path.join(root, 'LICENSE'), licPath)
+    console.log('[INFO]: WinDivert 2.2.2 x64 verified and extracted')
+  }
+
+  const binPath = path.join(outDir, 'sparkle-app-proxy.exe')
+  execFileSync(
+    'go',
+    ['build', '-trimpath', '-ldflags=-s -w -H windowsgui', '-o', binPath, '.'],
+    {
+      cwd: path.join(cwd, 'native', 'app-proxy'),
+      stdio: 'inherit',
+      env: { ...process.env, CGO_ENABLED: '0', GOOS: 'windows', GOARCH: 'amd64' }
+    }
+  )
+  console.log('[INFO]: sparkle-app-proxy.exe build finished')
+}
+
 const resolveFont = async () => {
   // const targetPath = path.join(cwd, 'src', 'renderer', 'src', 'assets', 'NotoColorEmoji.ttf')
   const targetPath = path.join(cwd, 'src', 'renderer', 'src', 'assets', 'twemoji.ttf')
@@ -488,6 +554,12 @@ const tasks: Task[] = [
     name: '7zip',
     func: resolve7zip,
     retry: 5,
+    winOnly: true
+  },
+  {
+    name: 'app-proxy',
+    func: resolveAppProxy,
+    retry: 3,
     winOnly: true
   }
 ]

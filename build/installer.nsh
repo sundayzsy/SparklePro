@@ -111,6 +111,11 @@
 !macroend
 
 !macro customInstall
+  ; Clear any stale elevate scheduled task from an older path (e.g. portable or unpacked dir)
+  nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /delete /tn "sparkle-pro-run" /f'
+  Pop $R2
+  Pop $R3
+
   ${ifNot} ${isUpdated}
     CreateShortcut "$DESKTOP\${PRODUCT_FILENAME}.lnk" "$INSTDIR\${PRODUCT_FILENAME}.exe"
   ${endIf}

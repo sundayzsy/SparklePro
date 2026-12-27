@@ -79,6 +79,7 @@ interface AppConfig {
   substoreCardStatus?: CardStatus
   sysproxyCardStatus?: CardStatus
   tunCardStatus?: CardStatus
+  appProxyCardStatus?: CardStatus
   gatewayCardStatus?: CardStatus
   githubToken?: string
   gistSyncEnabled?: boolean
@@ -114,6 +115,7 @@ interface AppConfig {
   autoCloseConnection: boolean
   closeMode: 'all' | 'group'
   sysProxy: ISysProxyConfig
+  appProxy?: AppProxyConfig
   saveLogs?: boolean
   maxLogDays: number
   maxLogFileSizeMB?: number

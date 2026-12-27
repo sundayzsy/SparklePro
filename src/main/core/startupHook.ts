@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'child_process'
 import { existsSync, watch } from 'fs'
 import type { FSWatcher } from 'fs'
-import { mkdir, rm } from 'fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'fs/promises'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { dataDir } from '../utils/dirs'
@@ -29,19 +29,33 @@ function hookTouchCommand(file: string): string {
   return process.platform === 'win32' ? `type nul > ${file}` : `: > ${shellQuote(file)}`
 }
 
-function coreHookDir(): string {
-  if (process.platform === 'win32' && process.env.ProgramData) {
-    return path.join(process.env.ProgramData, 'sparkle', 'core-hooks')
+async function ensureWritableHookDir(runId: string): Promise<string> {
+  if (process.platform === 'win32') {
+    if (!process.env.ProgramData) {
+      throw new Error('ProgramData is unavailable for ASCII post-up hook path')
+    }
+    const dir = path.join(process.env.ProgramData, 'sparkle-pro', 'core-hooks')
+    await mkdir(dir, { recursive: true })
+    const probe = path.join(dir, `.probe-${runId}`)
+    await writeFile(probe, '')
+    await rm(probe, { force: true }).catch(() => {})
+    const entries = await readdir(dir).catch(() => [])
+    await Promise.all(
+      entries
+        .filter((name) => name.endsWith('.up') || name.endsWith('.down'))
+        .map((name) => rm(path.join(dir, name), { force: true }).catch(() => {}))
+    )
+    return dir
   }
-  return path.join(dataDir(), 'core-hooks')
+  const dir = path.join(dataDir(), 'core-hooks')
+  await rm(dir, { recursive: true, force: true })
+  await mkdir(dir, { recursive: true })
+  return dir
 }
 
 export async function createCoreStartupHook(): Promise<CoreStartupHook> {
   const runId = randomUUID()
-  const hookDir = coreHookDir()
-
-  await rm(hookDir, { recursive: true, force: true })
-  await mkdir(hookDir, { recursive: true })
+  const hookDir = await ensureWritableHookDir(runId)
 
   const upFileName = `${runId}.up`
   const downFileName = `${runId}.down`

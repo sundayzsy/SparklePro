@@ -1,8 +1,9 @@
 import { useLayoutEffect, type ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
 import { markInitialContentPartReady } from '@renderer/utils/startup'
-import { supportsGateway } from '@renderer/utils/init'
+import { supportsAppProxy, supportsGateway } from '@renderer/utils/init'
 import {
+  AppProxy,
   Connections,
   DNS,
   Logs,
@@ -37,6 +38,10 @@ const routes = [
   {
     path: '/gateway',
     element: startupRoute(supportsGateway ? <Gateway /> : <Navigate to="/proxies" replace />)
+  },
+  {
+    path: '/app-proxy',
+    element: startupRoute(supportsAppProxy ? <AppProxy /> : <Navigate to="/proxies" replace />)
   },
   {
     path: '/mihomo',

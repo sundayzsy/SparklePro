@@ -9,6 +9,7 @@ import { floatingWindow } from '../resolve/floatingWindow'
 import { mihomoIpcPath, serviceIpcPath } from '../utils/dirs'
 import { publishMihomoLog } from '../utils/log'
 import { createSignedServiceAxios, getServiceAuthHeaders } from '../service/api'
+import { enrichMihomoConnections } from '../sys/appProxy'
 
 let axiosIns: AxiosInstance = null!
 let mihomoTrafficWs: WebSocket | null = null
@@ -109,7 +110,8 @@ export const mihomoCloseConnection = async (id: string): Promise<void> => {
 
 export const mihomoGetConnections = async (): Promise<ControllerConnections> => {
   const instance = await getAxios()
-  return await instance.get('/connections')
+  const data = (await instance.get('/connections')) as ControllerConnections
+  return await enrichMihomoConnections(data)
 }
 
 export const mihomoCloseConnections = async (name?: string): Promise<void> => {
@@ -535,15 +537,21 @@ const mihomoConnections = async (): Promise<void> => {
   const { connectionInterval = 500 } = await getAppConfig()
   const ws = await mihomoWs(`/connections?interval=${connectionInterval}`)
   mihomoConnectionsWs = ws
+  let dispatchChain: Promise<void> = Promise.resolve()
 
   ws.onmessage = (e): void => {
     const data = e.data as string
     connectionsRetry = 10
-    try {
-      mainWindow?.webContents.send('mihomoConnections', JSON.parse(data) as ControllerConnections)
-    } catch {
-      // ignore
-    }
+    dispatchChain = dispatchChain
+      .then(async () => {
+        if (mihomoConnectionsWs !== ws) return
+        const parsed = JSON.parse(data) as ControllerConnections
+        const enriched = await enrichMihomoConnections(parsed)
+        mainWindow?.webContents.send('mihomoConnections', enriched)
+      })
+      .catch(() => {
+        // ignore
+      })
   }
 
   ws.onclose = (): void => {

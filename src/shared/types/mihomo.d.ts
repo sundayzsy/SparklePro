@@ -33,6 +33,7 @@ interface MihomoConfig {
   port?: number
   proxies?: []
   'proxy-groups'?: []
+  listeners?: Record<string, unknown>[]
   rules?: []
   hosts?: { [key: string]: string | string[] }
   'geodata-mode'?: boolean

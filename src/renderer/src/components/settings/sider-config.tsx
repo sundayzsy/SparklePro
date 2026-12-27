@@ -3,10 +3,11 @@ import React from 'react'
 import SettingCard from '../base/base-setting-card'
 import SettingItem from '../base/base-setting-item'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { supportsGateway } from '@renderer/utils/init'
+import { supportsAppProxy, supportsGateway } from '@renderer/utils/init'
 const titleMap = {
   sysproxyCardStatus: '系统代理',
   tunCardStatus: '虚拟网卡',
+  appProxyCardStatus: '应用代理',
   gatewayCardStatus: '网关模式',
   profileCardStatus: '订阅管理',
   proxyCardStatus: '代理组',
@@ -25,6 +26,7 @@ const SiderConfig: React.FC = () => {
   const {
     sysproxyCardStatus = 'col-span-1',
     tunCardStatus = 'col-span-1',
+    appProxyCardStatus = 'col-span-1',
     gatewayCardStatus = 'col-span-1',
     profileCardStatus = 'col-span-2',
     proxyCardStatus = 'col-span-2',
@@ -42,6 +44,7 @@ const SiderConfig: React.FC = () => {
   const cardStatus = {
     sysproxyCardStatus,
     tunCardStatus,
+    ...(supportsAppProxy ? { appProxyCardStatus } : {}),
     ...(supportsGateway ? { gatewayCardStatus } : {}),
     profileCardStatus,
     proxyCardStatus,
