@@ -355,11 +355,33 @@ const resolveMonitor = async () => {
   console.log(`[INFO]: TrafficMonitor finished`)
 }
 
-const resolve7zip = () =>
-  resolveResource({
-    file: '7za.exe',
-    downloadURL: `https://github.com/develar/7zip-bin/raw/master/win/${arch}/7za.exe`
-  })
+const resolve7zip = async () => {
+  const resDir = path.join(cwd, 'extra', 'files')
+  const targetPath = path.join(resDir, '7za.exe')
+  fs.mkdirSync(resDir, { recursive: true })
+  const urls = [
+    `https://raw.githubusercontent.com/develar/7zip-bin/master/win/${arch}/7za.exe`,
+    `https://unpkg.com/7zip-bin/win/${arch}/7za.exe`,
+    `https://github.com/develar/7zip-bin/raw/master/win/${arch}/7za.exe`
+  ]
+  let lastErr: unknown
+  for (const url of urls) {
+    try {
+      await downloadFile(url, targetPath)
+      const header = fs.readFileSync(targetPath).subarray(0, 2)
+      if (header.toString('ascii') !== 'MZ') {
+        fs.rmSync(targetPath, { force: true })
+        throw new Error(`Invalid PE binary downloaded from "${url}"`)
+      }
+      console.log(`[INFO]: 7za.exe finished`)
+      return
+    } catch (err) {
+      lastErr = err
+      console.warn(`[WARN]: 7za.exe fallback failed for "${url}": ${getErrorMessage(err)}`)
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
+}
 const resolveSubstore = () =>
   resolveResource({
     file: 'sub-store.bundle.js',
@@ -592,6 +614,9 @@ async function runTask(): Promise<void> {
     } catch (err) {
       console.error(`[ERROR]: task::${task.name} try ${i} ==`, getErrorMessage(err))
       if (i === task.retry - 1) throw err
+      await new Promise<void>((r) => {
+        setTimeout(r, 1500 * (i + 1))
+      })
     }
   }
   return runTask()
