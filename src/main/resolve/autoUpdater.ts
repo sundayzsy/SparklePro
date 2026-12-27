@@ -13,6 +13,7 @@ import os from 'os'
 import { isRunningAsAdmin as nativeIsRunningAsAdmin } from '@uruhalushia/sparkle-native'
 import { setNotQuitDialog, mainWindow } from '..'
 import { initAppProxy, stopAppProxy } from '../sys/appProxy'
+import { startMonitor, stopMonitor } from './trafficMonitor'
 import { triggerSysProxy } from '../sys/sysproxy'
 import { serviceStatus, stopService } from '../service/manager'
 import {
@@ -260,6 +261,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
     if (file.endsWith('.exe')) {
       await ensureWindowsInstallerTempSpace()
       await stopAppProxy().catch(() => {})
+      await stopMonitor().catch(() => {})
       await pauseSysProxy()
       await pauseServiceFallbackForAppUpdate()
       await launchWindowsInstaller(path.join(dataDir(), file))
@@ -267,6 +269,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
     }
     if (!systemCoreOnlyBuild && file.endsWith('.7z')) {
       await stopAppProxy().catch(() => {})
+      await stopMonitor().catch(() => {})
       await pauseSysProxy()
       await pauseServiceFallbackForAppUpdate()
       await stopServiceForPortableUpdate()
@@ -309,6 +312,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
       await clearAppUpdateServiceFallbackPause()
       await resumeSysProxy()
       await initAppProxy().catch(() => {})
+      await startMonitor().catch(() => {})
     }
     if (!fileVerified) {
       await rm(path.join(dataDir(), file), { force: true })

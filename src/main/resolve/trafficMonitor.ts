@@ -45,7 +45,7 @@ export async function startMonitor(detached = false): Promise<void> {
   }
 }
 
-async function stopMonitor(): Promise<void> {
+export async function stopMonitor(): Promise<void> {
   if (child) {
     try {
       child.kill('SIGINT')
