@@ -11,6 +11,7 @@ import { promisify } from 'util'
 import { createHash } from 'crypto'
 import os from 'os'
 import { setNotQuitDialog, mainWindow } from '..'
+import { initAppProxy, stopAppProxy } from '../sys/appProxy'
 import { triggerSysProxy } from '../sys/sysproxy'
 import { serviceStatus, stopService } from '../service/manager'
 import {
@@ -23,10 +24,7 @@ import { APP_RELEASES_URL, APP_REPO_SLUG } from '../../shared/repo'
 
 let downloadCancelToken: CancelTokenSource | null = null
 const WINDOWS_INSTALLER_MIN_TEMP_SPACE_BYTES = 1024 * 1024 * 1024
-const UPDATE_MANIFEST_URLS: Record<AppUpdateChannel, string> = {
-  stable: `${APP_RELEASES_URL}/latest/download/latest.yml`,
-  rolling: `${APP_RELEASES_URL}/download/rolling/latest.yml`
-}
+const UPDATE_MANIFEST_URL = `${APP_RELEASES_URL}/latest/download/latest.yml`
 
 function getGitHubAuthHeaders(token?: string): Record<string, string> {
   const normalizedToken = token?.trim()
@@ -51,9 +49,8 @@ async function ensureFreeSpace(dir: string, requiredBytes: number, message: stri
 
 export async function checkUpdate(): Promise<AppVersion | undefined> {
   const { 'mixed-port': mixedPort = 7890 } = await getControledMihomoConfig()
-  const { updateChannel = 'stable', githubToken } = await getAppConfig()
-  const url = UPDATE_MANIFEST_URLS[updateChannel]
-  const res = await axios.get(url, {
+  const { githubToken } = await getAppConfig()
+  const res = await axios.get(UPDATE_MANIFEST_URL, {
     headers: {
       'Content-Type': 'application/octet-stream',
       ...getGitHubAuthHeaders(githubToken)
@@ -213,6 +210,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
 
     if (file.endsWith('.exe')) {
       await ensureWindowsInstallerTempSpace()
+      await stopAppProxy().catch(() => {})
       await pauseSysProxy()
       await pauseServiceFallbackForAppUpdate()
       spawn(path.join(dataDir(), file), ['/S', '--updated', '--force-run'], {
@@ -222,6 +220,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
       appUpdateInstalling = true
     }
     if (!systemCoreOnlyBuild && file.endsWith('.7z')) {
+      await stopAppProxy().catch(() => {})
       await pauseSysProxy()
       await pauseServiceFallbackForAppUpdate()
       await stopServiceForPortableUpdate()
@@ -263,6 +262,7 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
     if (!appUpdateInstalling) {
       await clearAppUpdateServiceFallbackPause()
       await resumeSysProxy()
+      await initAppProxy().catch(() => {})
     }
     await rm(path.join(dataDir(), file), { force: true })
     if (axios.isCancel(e)) {

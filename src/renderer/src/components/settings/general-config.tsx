@@ -16,7 +16,6 @@ const GeneralConfig: React.FC = () => {
   const {
     silentStart = false,
     autoCheckUpdate,
-    updateChannel = 'stable',
     notificationMode = 'system',
     disableGPU = false,
     disableAnimation = false
@@ -110,30 +109,6 @@ const GeneralConfig: React.FC = () => {
               </Switch.Control>
             </Switch.Content>
           </Switch>
-        </SettingItem>
-        <SettingItem compatKey="legacy" title="更新通道" divider>
-          <Tabs
-            selectedKey={updateChannel}
-            onSelectionChange={async (v) => {
-              patchAppConfig({ updateChannel: v as AppUpdateChannel })
-            }}
-            data-color="primary"
-            data-size="sm"
-            data-full-width={false}
-          >
-            <Tabs.ListContainer>
-              <Tabs.List aria-label="选项">
-                <Tabs.Tab key="stable" id="stable">
-                  正式版
-                  <Tabs.Indicator />
-                </Tabs.Tab>
-                <Tabs.Tab key="rolling" id="rolling">
-                  滚动版
-                  <Tabs.Indicator />
-                </Tabs.Tab>
-              </Tabs.List>
-            </Tabs.ListContainer>
-          </Tabs>
         </SettingItem>
         <SettingItem compatKey="legacy" title="通知形式" divider>
           <Tabs

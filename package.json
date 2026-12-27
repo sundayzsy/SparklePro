@@ -1,7 +1,7 @@
 {
   "name": "sparkle-pro",
   "version": "1.26.11",
-  "proVersion": "1.26.11.01",
+  "proVersion": "1.26.11.02",
   "description": "SparklePro",
   "main": "./out/main/index.js",
   "author": {

@@ -104,9 +104,21 @@
   ${EndIf}
 !macroend
 
+!macro StopAppProxyIfRunning
+  DetailPrint "Stopping SparklePro App Proxy helper and WinDivert driver"
+  nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM sparkle-app-proxy.exe'
+  Pop $R2
+  Pop $R3
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" stop WinDivert'
+  Pop $R2
+  Pop $R3
+  Sleep 300
+!macroend
+
 !macro customInit
   !insertmacro EnsureTempSpace
   StrCpy $sparkleServiceWasRunning "false"
+  !insertmacro StopAppProxyIfRunning
   !insertmacro StopSparkleServiceIfRunning
 !macroend
 
