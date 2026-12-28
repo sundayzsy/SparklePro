@@ -22,7 +22,7 @@ const AppProxySwitcher: React.FC<Props> = (props) => {
   const location = useLocation()
   const match = location.pathname.includes('/app-proxy') || false
   const { appConfig, mutateAppConfig } = useAppConfig()
-  const { appProxyCardStatus = 'col-span-1', disableAnimation = false, appProxy } = appConfig || {}
+  const { appProxyCardStatus = 'col-span-2', disableAnimation = false, appProxy } = appConfig || {}
   const { data: status, mutate: mutateStatus } = useSWR('app-proxy-status', getAppProxyStatus, {
     refreshInterval: 4000,
     shouldRetryOnError: false
