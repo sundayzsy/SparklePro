@@ -88,3 +88,29 @@ func TestIsPrivateOrLocalIP(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildAndParseTCPRSTPacketV4AndV6(t *testing.T) {
+	pkt4, err := BuildTCPRSTPacket(netip.MustParseAddr("149.154.167.92"), 443, netip.MustParseAddr("192.168.5.101"), 54321, 0x12345678)
+	if err != nil {
+		t.Fatalf("BuildTCPRSTPacket v4: %v", err)
+	}
+	meta4, ok := ParsePacket(pkt4)
+	if !ok {
+		t.Fatalf("ParsePacket v4 RST failed")
+	}
+	if meta4.Version != 4 || meta4.Protocol != ProtoTCP || meta4.SrcPort != 443 || meta4.DstPort != 54321 || meta4.TCPFlags != TCPFlagRST || meta4.TCPSeq != 0x12345678 {
+		t.Fatalf("unexpected v4 RST meta: %+v", meta4)
+	}
+
+	pkt6, err := BuildTCPRSTPacket(netip.MustParseAddr("2606:4700::1111"), 443, netip.MustParseAddr("2001:db8::5"), 60123, 0x9abcdef0)
+	if err != nil {
+		t.Fatalf("BuildTCPRSTPacket v6: %v", err)
+	}
+	meta6, ok := ParsePacket(pkt6)
+	if !ok {
+		t.Fatalf("ParsePacket v6 RST failed")
+	}
+	if meta6.Version != 6 || meta6.Protocol != ProtoTCP || meta6.SrcPort != 443 || meta6.DstPort != 60123 || meta6.TCPFlags != TCPFlagRST || meta6.TCPSeq != 0x9abcdef0 {
+		t.Fatalf("unexpected v6 RST meta: %+v", meta6)
+	}
+}

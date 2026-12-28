@@ -104,6 +104,45 @@
   ${EndIf}
 !macroend
 
+!macro QueryWinDivertState RESULT
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" query WinDivert'
+  Pop $R2
+  Pop $R3
+
+  StrCpy ${RESULT} "not-installed"
+  ${If} $R2 == 0
+    !insertmacro ServiceOutputContains "RUNNING" $R4
+    ${If} $R4 == "true"
+      StrCpy ${RESULT} "running"
+    ${Else}
+      !insertmacro ServiceOutputContains "STOP_PENDING" $R4
+      ${If} $R4 == "true"
+        StrCpy ${RESULT} "stop-pending"
+      ${Else}
+        !insertmacro ServiceOutputContains "STOPPED" $R4
+        ${If} $R4 == "true"
+          StrCpy ${RESULT} "stopped"
+        ${Else}
+          StrCpy ${RESULT} "unknown"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro WaitWinDivertStopped
+  StrCpy $R0 0
+  ${Do}
+    !insertmacro QueryWinDivertState $R1
+    ${If} $R1 == "stopped"
+    ${OrIf} $R1 == "not-installed"
+      ${Break}
+    ${EndIf}
+    Sleep 300
+    IntOp $R0 $R0 + 1
+  ${LoopUntil} $R0 >= 10
+!macroend
+
 !macro StopAppProxyIfRunning
   DetailPrint "Stopping SparklePro App Proxy helper, TrafficMonitor, and WinDivert driver"
   nsExec::ExecToStack '"$SYSDIR\taskkill.exe" /F /IM sparkle-app-proxy.exe'
@@ -115,7 +154,7 @@
   nsExec::ExecToStack '"$SYSDIR\sc.exe" stop WinDivert'
   Pop $R2
   Pop $R3
-  Sleep 300
+  !insertmacro WaitWinDivertStopped
 !macroend
 
 !macro customInit
@@ -126,12 +165,13 @@
 !macroend
 
 !macro customInstall
-  ; Clear any stale elevate scheduled task from an older path (e.g. portable or unpacked dir)
-  nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /delete /tn "sparkle-pro-run" /f'
-  Pop $R2
-  Pop $R3
-
   ${ifNot} ${isUpdated}
+    ; Clear any stale elevate scheduled task from an older path (e.g. portable or unpacked dir).
+    ; During in-place auto-updates (${isUpdated}), preserve sparkle-pro-run so NSIS ExecShellAsUser
+    ; can re-elevate silently without popping an extra UAC dialog (startup.ts still validates exePath).
+    nsExec::ExecToStack '"$SYSDIR\schtasks.exe" /delete /tn "sparkle-pro-run" /f'
+    Pop $R2
+    Pop $R3
     CreateShortcut "$DESKTOP\${PRODUCT_FILENAME}.lnk" "$INSTDIR\${PRODUCT_FILENAME}.exe"
   ${endIf}
 

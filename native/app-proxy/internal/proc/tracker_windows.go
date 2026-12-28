@@ -20,6 +20,7 @@ var (
 	modIPHlpAPI            = windows.NewLazySystemDLL("iphlpapi.dll")
 	procGetExtendedTcpTbl  = modIPHlpAPI.NewProc("GetExtendedTcpTable")
 	procGetExtendedUdpTbl  = modIPHlpAPI.NewProc("GetExtendedUdpTable")
+	procSetTcpEntry        = modIPHlpAPI.NewProc("SetTcpEntry")
 	modDNSAPI              = windows.NewLazySystemDLL("dnsapi.dll")
 	procDnsFlushCache      = modDNSAPI.NewProc("DnsFlushResolverCache")
 )
@@ -30,12 +31,46 @@ func FlushWindowsDNSCache() bool {
 	return r1 != 0
 }
 
+// DeleteTCPv4Connection asks Windows TCP/IP (iphlpapi SetTcpEntry) to immediately abort a local IPv4 TCP TCB.
+// Requires Administrator privileges; returns true when Windows accepted the DELETE_TCB request.
+func DeleteTCPv4Connection(localIP netip.Addr, localPort uint16, remoteIP netip.Addr, remotePort uint16) bool {
+	localIP = localIP.Unmap()
+	remoteIP = remoteIP.Unmap()
+	if !localIP.Is4() || !remoteIP.Is4() || localPort == 0 || remotePort == 0 {
+		return false
+	}
+	// MIB_TCPROW (20 bytes): dwState, dwLocalAddr, dwLocalPort, dwRemoteAddr, dwRemotePort
+	var row [20]byte
+	binary.LittleEndian.PutUint32(row[0:4], MIBTCPStateDeleteTCB)
+	l4 := localIP.As4()
+	r4 := remoteIP.As4()
+	copy(row[4:8], l4[:])
+	row[8] = byte(localPort >> 8)
+	row[9] = byte(localPort)
+	copy(row[12:16], r4[:])
+	row[16] = byte(remotePort >> 8)
+	row[17] = byte(remotePort)
+	r1, _, _ := procSetTcpEntry.Call(uintptr(unsafe.Pointer(&row[0])))
+	return r1 == 0
+}
+
+// Windows MIB_TCP_STATE constants from tcpmib.h.
 const (
-	afINET               = 2
-	afINET6              = 23
-	tcpTableOwnerPIDAll  = 5
-	udpTableOwnerPID     = 1
-	mibTCPStateListen    = 2
+	MIBTCPStateListen    uint32 = 2
+	MIBTCPStateSynSent   uint32 = 3
+	MIBTCPStateSynRcvd   uint32 = 4
+	MIBTCPStateEstab     uint32 = 5
+	MIBTCPStateFinWait1  uint32 = 6
+	MIBTCPStateFinWait2  uint32 = 7
+	MIBTCPStateCloseWait uint32 = 8
+	MIBTCPStateDeleteTCB uint32 = 12
+)
+
+const (
+	afINET              = 2
+	afINET6             = 23
+	tcpTableOwnerPIDAll = 5
+	udpTableOwnerPID    = 1
 )
 
 // RunningProcessInfo is returned over IPC to help the UI pick EXEs and inspect process trees.
@@ -55,6 +90,7 @@ type ExistingEndpoint struct {
 	RemoteIP   netip.Addr
 	RemotePort uint16
 	PID        uint32
+	TCPState   uint32
 	IsListen   bool
 }
 
@@ -395,7 +431,8 @@ func snapshotTCPv4() []ExistingEndpoint {
 			RemoteIP:   remoteIP,
 			RemotePort: remotePort,
 			PID:        pid,
-			IsListen:   state == mibTCPStateListen,
+			TCPState:   state,
+			IsListen:   state == MIBTCPStateListen,
 		})
 	}
 	return out
@@ -434,7 +471,8 @@ func snapshotTCPv6() []ExistingEndpoint {
 			RemoteIP:   remoteIP,
 			RemotePort: remotePort,
 			PID:        pid,
-			IsListen:   state == mibTCPStateListen,
+			TCPState:   state,
+			IsListen:   state == MIBTCPStateListen,
 		})
 	}
 	return out

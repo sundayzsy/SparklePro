@@ -269,6 +269,7 @@ async function completeCoreInitialization(
 
   await Promise.all(tasks)
   setMihomoLogSource('ws')
+  void clearAppUpdateServiceFallbackPause().catch(() => {})
   void syncAppProxyWithCore().catch(() => {})
 }
 

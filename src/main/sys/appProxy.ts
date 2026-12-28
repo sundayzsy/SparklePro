@@ -110,6 +110,8 @@ interface ActiveConnection {
   token: string
   pid: number
   child?: ChildProcess
+  lastPayloadJson?: string
+  lastWatchedMihomoPid?: number
 }
 
 interface GoFlowOwner {
@@ -488,7 +490,9 @@ async function ensureHelperRunning(initialPayload: GoEngineConfigPayload): Promi
     pipeName,
     token,
     pid: st.pid || child?.pid || 0,
-    child
+    child,
+    lastPayloadJson: JSON.stringify(initialPayload),
+    lastWatchedMihomoPid: mihomoPid
   }
   activeConn = conn
   await saveState({ pipeName, token, pid: conn.pid })
@@ -737,7 +741,11 @@ async function applyAppProxyInternal(
     const existing = await tryReconnectExisting()
     if (existing) {
       const { payload } = await buildEnginePayload(nextCfg, effectiveBindings, true)
-      await sendPipeRPC(existing.pipeName, existing.token, 'update_config', payload).catch(() => {})
+      const payloadJson = JSON.stringify(payload)
+      if (existing.lastPayloadJson !== payloadJson) {
+        await sendPipeRPC(existing.pipeName, existing.token, 'update_config', payload).catch(() => {})
+        existing.lastPayloadJson = payloadJson
+      }
     }
     const st = await getAppProxyStatus()
     emitStatus(st)
@@ -746,16 +754,23 @@ async function applyAppProxyInternal(
 
   const { payload } = await buildEnginePayload(nextCfg, effectiveBindings, false)
   const conn = await ensureHelperRunning(payload)
-  await writeFile(appProxyRuntimeConfigPath(), JSON.stringify(payload, null, 2), {
-    encoding: 'utf8',
-    mode: 0o600
-  }).catch(() => {})
-  await sendPipeRPC(conn.pipeName, conn.token, 'update_config', payload)
+  const payloadJson = JSON.stringify(payload)
+  if (conn.lastPayloadJson !== payloadJson) {
+    await writeFile(appProxyRuntimeConfigPath(), JSON.stringify(payload, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600
+    }).catch(() => {})
+    await sendPipeRPC(conn.pipeName, conn.token, 'update_config', payload)
+    conn.lastPayloadJson = payloadJson
+  }
   const mihomoPid = await resolveMihomoPid()
-  await sendPipeRPC(conn.pipeName, conn.token, 'update_watch_pids', {
-    parentPid: process.pid,
-    mihomoPid
-  }).catch(() => {})
+  if (conn.lastWatchedMihomoPid !== mihomoPid) {
+    await sendPipeRPC(conn.pipeName, conn.token, 'update_watch_pids', {
+      parentPid: process.pid,
+      mihomoPid
+    }).catch(() => {})
+    conn.lastWatchedMihomoPid = mihomoPid
+  }
 
   const st = await getAppProxyStatus()
   emitStatus(st)

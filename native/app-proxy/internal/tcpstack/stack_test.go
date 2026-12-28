@@ -15,7 +15,7 @@ import (
 	"sparklepro/app-proxy/internal/windivert"
 )
 
-func buildRawTCPSYN(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, dstPort uint16, seq uint32) []byte {
+func buildRawTCPPacket(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, dstPort uint16, seq, ack uint32, flags uint8) []byte {
 	pkt := make([]byte, 40)
 	pkt[0] = 0x45
 	binary.BigEndian.PutUint16(pkt[2:4], 40)
@@ -39,8 +39,9 @@ func buildRawTCPSYN(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, dstPort 
 	binary.BigEndian.PutUint16(pkt[20:22], srcPort)
 	binary.BigEndian.PutUint16(pkt[22:24], dstPort)
 	binary.BigEndian.PutUint32(pkt[24:28], seq)
+	binary.BigEndian.PutUint32(pkt[28:32], ack)
 	pkt[32] = 0x50 // data offset = 5 (20 bytes)
-	pkt[33] = windivert.TCPFlagSYN
+	pkt[33] = flags
 	binary.BigEndian.PutUint16(pkt[34:36], 65535)
 
 	// TCP checksum with IPv4 pseudo-header
@@ -59,6 +60,10 @@ func buildRawTCPSYN(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, dstPort 
 	}
 	binary.BigEndian.PutUint16(pkt[36:38], ^uint16(tcpSum))
 	return pkt
+}
+
+func buildRawTCPSYN(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, dstPort uint16, seq uint32) []byte {
+	return buildRawTCPPacket(srcIP, srcPort, dstIP, dstPort, seq, 0, windivert.TCPFlagSYN)
 }
 
 func TestStackSYNAndDomainRestoration(t *testing.T) {
@@ -144,5 +149,122 @@ func TestStackSYNAndDomainRestoration(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for gVisor SYN-ACK reply")
+	}
+}
+
+func TestStackAbortActiveConnectionsEmitsRST(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	doneSrv := make(chan struct{})
+	go func() {
+		defer close(doneSrv)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var hdr [2]byte
+		_, _ = io.ReadFull(conn, hdr[:])
+		methods := make([]byte, hdr[1])
+		_, _ = io.ReadFull(conn, methods)
+		_, _ = conn.Write([]byte{socks5.Version5, socks5.AuthNone})
+		var req [4]byte
+		_, _ = io.ReadFull(conn, req[:])
+		if req[3] == socks5.AtypDomain {
+			var dl [1]byte
+			_, _ = io.ReadFull(conn, dl[:])
+			d := make([]byte, dl[0])
+			_, _ = io.ReadFull(conn, d)
+			var p [2]byte
+			_, _ = io.ReadFull(conn, p[:])
+		} else {
+			var tail [6]byte
+			_, _ = io.ReadFull(conn, tail[:])
+		}
+		_, _ = conn.Write([]byte{socks5.Version5, 0x00, 0x00, socks5.AtypIPv4, 127, 0, 0, 1, 0, 0})
+		// Keep upstream connection open until client aborts.
+		var buf [16]byte
+		_, _ = conn.Read(buf[:])
+	}()
+
+	cache := dns.NewReverseCache(16)
+	cache.Record("example.org", []netip.Addr{netip.MustParseAddr("93.184.216.34")}, time.Minute)
+
+	replyCh := make(chan windivert.PacketMeta, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ts, err := New(
+		ctx,
+		func(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, dstPort uint16) (FlowTarget, bool) {
+			return FlowTarget{
+				Proxy: config.ProxyEndpoint{Address: ln.Addr().String()},
+				IfIdx: 9,
+			}, true
+		},
+		func(pkt []byte, isIPv6 bool, ifIdx, subIfIdx uint32) {
+			if meta, ok := windivert.ParsePacket(pkt); ok {
+				replyCh <- meta
+			}
+		},
+		nil,
+		cache,
+	)
+	if err != nil {
+		t.Fatalf("tcpstack.New: %v", err)
+	}
+	defer ts.Close()
+
+	srcIP := netip.MustParseAddr("192.168.1.30")
+	dstIP := netip.MustParseAddr("93.184.216.34")
+	const srcPort uint16 = 56789
+	const dstPort uint16 = 443
+	const clientISN uint32 = 1000
+
+	ts.InjectOutbound(buildRawTCPSYN(srcIP, srcPort, dstIP, dstPort, clientISN), false)
+
+	var synAck windivert.PacketMeta
+	select {
+	case synAck = <-replyCh:
+		if synAck.TCPFlags&(windivert.TCPFlagSYN|windivert.TCPFlagACK) != (windivert.TCPFlagSYN | windivert.TCPFlagACK) {
+			t.Fatalf("expected SYN-ACK, got flags=0x%x", synAck.TCPFlags)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for SYN-ACK")
+	}
+
+	// Complete 3-way handshake so endpoint enters ESTABLISHED.
+	ack := buildRawTCPPacket(srcIP, srcPort, dstIP, dstPort, clientISN+1, synAck.TCPSeq+1, windivert.TCPFlagACK)
+	ts.InjectOutbound(ack, false)
+
+	// Wait briefly for gVisor endpoint to be tracked as active.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		active, _, _ := ts.Stats()
+		if active >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	aborted := ts.AbortActiveConnections()
+	if aborted == 0 {
+		t.Fatalf("AbortActiveConnections() = 0, want >= 1")
+	}
+
+	timeout := time.After(2 * time.Second)
+	for {
+		select {
+		case meta := <-replyCh:
+			if (meta.TCPFlags & windivert.TCPFlagRST) != 0 {
+				return
+			}
+		case <-timeout:
+			t.Fatal("timed out waiting for TCP RST packet after AbortActiveConnections")
+		}
 	}
 }

@@ -23,8 +23,9 @@ import (
 type flowDecisionKind uint8
 
 const (
-	flowBypass flowDecisionKind = 1
-	flowHijack flowDecisionKind = 2
+	flowBypass        flowDecisionKind = 1
+	flowHijack        flowDecisionKind = 2
+	flowResetOnPacket flowDecisionKind = 3
 )
 
 type tcpFlowEntry struct {
@@ -115,9 +116,10 @@ type Engine struct {
 	holdPkts  int
 	holdBytes int
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	ctx      context.Context
+	cancel   context.CancelFunc
+	stopping atomic.Bool
+	wg       sync.WaitGroup
 
 	statDNSProxied     atomic.Int64
 	statDNSLocalBypass atomic.Int64
@@ -167,14 +169,21 @@ func (e *Engine) UpdateConfig(cfg config.EngineConfig) error {
 		return err
 	}
 	policy := dns.NewPolicy(cfg.DNS.Exclusions, cfg.DNS.DomesticSuffixes)
-	prev := e.snap.Swap(&runtimeSnapshot{
+	nextSnap := &runtimeSnapshot{
 		matcher:   matcher,
 		dnsPolicy: policy,
-	})
+	}
+	prev := e.snap.Swap(nextSnap)
 	wasEnabled := prev != nil && prev.matcher.Config().Enabled
 	if cfg.Enabled && !wasEnabled && cfg.DNS.Mode != config.DNSModeOff {
 		flushed := proc.FlushWindowsDNSCache()
 		log.Printf("[app-proxy] flushed Windows DNS cache on enable: ok=%v", flushed)
+	}
+	if cfg.Enabled && !wasEnabled && e.networkHandle != nil {
+		resetV4, resetOnPkt := e.resetExistingProxyTCPConnections(nextSnap)
+		if resetV4 > 0 || resetOnPkt > 0 {
+			log.Printf("[app-proxy] reset stale proxy TCP sockets on enable: resetV4=%d resetOnPkt=%d", resetV4, resetOnPkt)
+		}
 	}
 	enabledRules := 0
 	for _, r := range cfg.Rules {
@@ -206,7 +215,8 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	log.Printf("[app-proxy] starting engine: pid=%d dnscachePid=%d dll=%s", os.Getpid(), e.dnscachePID.Load(), e.dllPath)
 
 	// Open SOCKET layer first (SNIFF | RECV_ONLY) so new socket events start recording immediately.
-	sockH, err := dll.Open("tcp or udp", windivert.LayerSocket, 1000, windivert.FlagSniff|windivert.FlagRecvOnly)
+	// Retry briefly in case WinDivert.sys is still finishing STOP_PENDING right after an in-place app update.
+	sockH, err := openWinDivertWithRetry(parentCtx, dll, "tcp or udp", windivert.LayerSocket, 1000, windivert.FlagSniff|windivert.FlagRecvOnly)
 	if err != nil {
 		return fmt.Errorf("open WinDivert SOCKET layer: %w", err)
 	}
@@ -214,11 +224,11 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	_ = sockH.SetParam(windivert.ParamQueueSize, 8*1024*1024)
 	e.socketHandle = sockH
 
-	// Warm up existing endpoints and mark all pre-existing TCP flows as bypass (never hijack established TCP mid-stream!).
+	// Warm up existing endpoints: preserve unmatched direct flows while resetting orphaned proxy TCP sockets.
 	e.warmupEndpoints()
 
 	// Open NETWORK layer capturing ONLY outbound non-loopback TCP/UDP (unselected inbound downloads never enter user space).
-	netH, err := dll.Open("outbound and !loopback and (tcp or udp)", windivert.LayerNetwork, 0, 0)
+	netH, err := openWinDivertWithRetry(parentCtx, dll, "outbound and !loopback and (tcp or udp)", windivert.LayerNetwork, 0, 0)
 	if err != nil {
 		_ = sockH.Close()
 		return fmt.Errorf("open WinDivert NETWORK layer: %w", err)
@@ -261,8 +271,32 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	return nil
 }
 
-// Stop shuts down WinDivert handles, gVisor TCP stack, UDP relay, and background goroutines cleanly.
+// Stop resets active hijacked TCP sockets cleanly so apps reconnect promptly, then shuts down WinDivert, gVisor, and UDP relay.
 func (e *Engine) Stop() {
+	e.stopping.Store(true)
+
+	// Stop receiving new outbound packets/events first while keeping networkHandle open for outbound->inbound RST injection.
+	if e.networkHandle != nil {
+		_ = e.networkHandle.Shutdown(windivert.ShutdownRecv)
+	}
+	if e.socketHandle != nil {
+		_ = e.socketHandle.Shutdown(windivert.ShutdownRecv)
+	}
+
+	// Abort active hijacked TCP connections via both gVisor RST (IPv4+IPv6) and Windows SetTcpEntry DELETE_TCB (IPv4).
+	aborted := 0
+	if e.tcpStack != nil {
+		aborted = e.tcpStack.AbortActiveConnections()
+	}
+	deletedV4 := e.deleteActiveHijackedTCPv4()
+	if aborted > 0 || deletedV4 > 0 {
+		log.Printf("[app-proxy] shutdown reset active hijacked TCP flows: aborted=%d deletedV4=%d", aborted, deletedV4)
+		if aborted > 0 {
+			// Allow gVisor egressLoop to flush synthesized TCP RST packets into WinDivert before closing the handle.
+			time.Sleep(80 * time.Millisecond)
+		}
+	}
+
 	if e.cancel != nil {
 		e.cancel()
 	}
@@ -285,6 +319,56 @@ func (e *Engine) Stop() {
 		_ = e.socketHandle.Close()
 	}
 	e.wg.Wait()
+}
+
+func openWinDivertWithRetry(
+	ctx context.Context,
+	dll *windivert.DLL,
+	filter string,
+	layer uint32,
+	priority int16,
+	flags uint64,
+) (*windivert.Handle, error) {
+	const maxAttempts = 10
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		h, err := dll.Open(filter, layer, priority, flags)
+		if err == nil {
+			if attempt > 1 {
+				log.Printf("[app-proxy] WinDivertOpen(layer=%d) succeeded on attempt %d", layer, attempt)
+			}
+			return h, nil
+		}
+		lastErr = err
+		if attempt == maxAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return nil, lastErr
+}
+
+func (e *Engine) deleteActiveHijackedTCPv4() int {
+	e.tcpFlowsMu.RLock()
+	tuples := make([]proc.FlowTuple, 0, len(e.tcpFlows))
+	for tuple, fe := range e.tcpFlows {
+		if fe.kind == flowHijack && tuple.SrcIP.Is4() && tuple.DstIP.Is4() {
+			tuples = append(tuples, tuple)
+		}
+	}
+	e.tcpFlowsMu.RUnlock()
+
+	deleted := 0
+	for _, t := range tuples {
+		if proc.DeleteTCPv4Connection(t.SrcIP, t.SrcPort, t.DstIP, t.DstPort) {
+			deleted++
+		}
+	}
+	return deleted
 }
 
 // Status returns a live engine telemetry snapshot.
@@ -338,23 +422,117 @@ func (e *Engine) Status() Status {
 	}
 }
 
+func isActiveResettableTCPState(state uint32) bool {
+	switch state {
+	case proc.MIBTCPStateSynRcvd,
+		proc.MIBTCPStateEstab,
+		proc.MIBTCPStateFinWait1,
+		proc.MIBTCPStateFinWait2,
+		proc.MIBTCPStateCloseWait:
+		return true
+	default:
+		return false
+	}
+}
+
+func (e *Engine) endpointMatchesProxy(ep proc.ExistingEndpoint, s *runtimeSnapshot) bool {
+	if s == nil || ep.PID == 0 {
+		return false
+	}
+	cfg := s.matcher.Config()
+	if !cfg.Enabled || s.matcher.IsExcludedPID(ep.PID) {
+		return false
+	}
+	remoteIP := ep.RemoteIP.Unmap()
+	if cfg.BypassPrivateNetwork && ep.RemotePort != 53 && windivert.IsPrivateOrLocalIP(remoteIP) {
+		return false
+	}
+	chain := e.tracker.ResolveChain(ep.PID)
+	if len(chain) == 0 {
+		return false
+	}
+	res := s.matcher.Match(chain, config.ProtoTCP, ep.RemotePort)
+	return res.Matched && res.Action == config.ActionProxy
+}
+
+func (e *Engine) resetExistingProxyTCPConnections(s *runtimeSnapshot) (resetV4, resetOnPkt int) {
+	if s == nil || !s.matcher.Config().Enabled {
+		return 0, 0
+	}
+	existing := proc.SnapshotExistingEndpoints()
+	now := time.Now().UnixNano()
+	e.tcpFlowsMu.Lock()
+	defer e.tcpFlowsMu.Unlock()
+	for _, ep := range existing {
+		if ep.Protocol != windivert.ProtoTCP || ep.IsListen || ep.RemotePort == 0 || !ep.RemoteIP.IsValid() {
+			continue
+		}
+		if !isActiveResettableTCPState(ep.TCPState) {
+			continue
+		}
+		tuple := proc.FlowTuple{
+			SrcIP:   ep.LocalIP.Unmap(),
+			SrcPort: ep.LocalPort,
+			DstIP:   ep.RemoteIP.Unmap(),
+			DstPort: ep.RemotePort,
+		}
+		if cur, exists := e.tcpFlows[tuple]; exists && cur.kind == flowHijack {
+			continue
+		}
+		if !e.endpointMatchesProxy(ep, s) {
+			continue
+		}
+		if tuple.SrcIP.Is4() && tuple.DstIP.Is4() && proc.DeleteTCPv4Connection(tuple.SrcIP, tuple.SrcPort, tuple.DstIP, tuple.DstPort) {
+			delete(e.tcpFlows, tuple)
+			resetV4++
+			continue
+		}
+		e.tcpFlows[tuple] = tcpFlowEntry{kind: flowResetOnPacket, seenAt: now}
+		resetOnPkt++
+	}
+	return resetV4, resetOnPkt
+}
+
 func (e *Engine) warmupEndpoints() {
 	existing := proc.SnapshotExistingEndpoints()
 	now := time.Now().UnixNano()
+	s := e.snap.Load()
+	var bypassCnt, resetV4, resetOnPkt, synSkipped int
 	e.tcpFlowsMu.Lock()
 	for _, ep := range existing {
 		e.endpoints.Upsert(ep.Protocol, ep.LocalIP, ep.LocalPort, ep.PID, 0)
 		if ep.Protocol == windivert.ProtoTCP && !ep.IsListen && ep.RemotePort != 0 && ep.RemoteIP.IsValid() {
+			// Never mark SYN_SENT as bypass: SYN retransmits from an update/startup blackout should be hijacked once ready.
+			if ep.TCPState == proc.MIBTCPStateSynSent {
+				synSkipped++
+				continue
+			}
 			tuple := proc.FlowTuple{
 				SrcIP:   ep.LocalIP.Unmap(),
 				SrcPort: ep.LocalPort,
 				DstIP:   ep.RemoteIP.Unmap(),
 				DstPort: ep.RemotePort,
 			}
+			// Reset pre-existing active TCP sockets belonging to enabled proxy rules (e.g. orphaned half-open sockets
+			// left behind after an update or crash) so those apps reconnect cleanly through the new proxy instead of hanging.
+			if s != nil && s.matcher.Config().Enabled && isActiveResettableTCPState(ep.TCPState) && e.endpointMatchesProxy(ep, s) {
+				if tuple.SrcIP.Is4() && tuple.DstIP.Is4() && proc.DeleteTCPv4Connection(tuple.SrcIP, tuple.SrcPort, tuple.DstIP, tuple.DstPort) {
+					resetV4++
+					continue
+				}
+				e.tcpFlows[tuple] = tcpFlowEntry{kind: flowResetOnPacket, seenAt: now}
+				resetOnPkt++
+				continue
+			}
 			e.tcpFlows[tuple] = tcpFlowEntry{kind: flowBypass, seenAt: now}
+			bypassCnt++
 		}
 	}
 	e.tcpFlowsMu.Unlock()
+	if resetV4 > 0 || resetOnPkt > 0 || synSkipped > 0 {
+		log.Printf("[app-proxy] warmup endpoints: bypass=%d resetV4=%d resetOnPkt=%d synSkipped=%d",
+			bypassCnt, resetV4, resetOnPkt, synSkipped)
+	}
 }
 
 func (e *Engine) socketLoop() {
@@ -363,6 +541,9 @@ func (e *Engine) socketLoop() {
 	for {
 		_, err := e.socketHandle.Recv(nil, &addr)
 		if err != nil {
+			if e.stopping.Load() {
+				return
+			}
 			select {
 			case <-e.ctx.Done():
 				return
@@ -395,6 +576,9 @@ func (e *Engine) networkLoop() {
 	for {
 		n, err := e.networkHandle.Recv(buf, &addr)
 		if err != nil {
+			if e.stopping.Load() {
+				return
+			}
 			select {
 			case <-e.ctx.Done():
 				return
@@ -434,7 +618,19 @@ func (e *Engine) networkLoop() {
 					e.feedTCP(pkt, &addr, meta)
 					continue
 				}
-				// Never keep a stale flowBypass decision across a brand-new SYN (port reuse or SYN retransmit after rule add).
+				if fe.kind == flowResetOnPacket && !isNewSYN {
+					e.tcpFlowsMu.Lock()
+					delete(e.tcpFlows, tuple)
+					e.tcpFlowsMu.Unlock()
+					if (meta.TCPFlags & windivert.TCPFlagRST) == 0 {
+						if rst, err := windivert.BuildTCPRSTPacket(meta.DstIP, meta.DstPort, meta.SrcIP, meta.SrcPort, meta.TCPAck); err == nil {
+							ifIdx, subIfIdx := addr.NetworkData()
+							e.injectInbound(rst, meta.SrcIP.Is6(), ifIdx, subIfIdx)
+						}
+					}
+					continue
+				}
+				// Never keep a stale flowBypass/flowResetOnPacket decision across a brand-new SYN (port reuse or SYN retransmit).
 				if !isNewSYN {
 					e.passThru(pkt, &addr)
 					continue
@@ -639,7 +835,7 @@ func (e *Engine) passThru(pkt []byte, addr *windivert.Address) {
 	e.sendMu.Lock()
 	_, err := e.networkHandle.Send(pkt, addr)
 	e.sendMu.Unlock()
-	if err != nil {
+	if err != nil && !e.stopping.Load() {
 		if cnt := e.statSendErrors.Add(1); cnt <= 10 || cnt%500 == 0 {
 			log.Printf("[app-proxy] passThru Send error (#%d): %v", cnt, err)
 		}
@@ -656,7 +852,7 @@ func (e *Engine) injectInbound(pkt []byte, isIPv6 bool, ifIdx, subIfIdx uint32) 
 	e.sendMu.Lock()
 	_, err := e.networkHandle.Send(pkt, &addr)
 	e.sendMu.Unlock()
-	if err != nil {
+	if err != nil && !e.stopping.Load() {
 		if cnt := e.statSendErrors.Add(1); cnt <= 10 || cnt%500 == 0 {
 			log.Printf("[app-proxy] injectInbound Send error (#%d, ifIdx=%d, subIfIdx=%d, ipv6=%v): %v", cnt, ifIdx, subIfIdx, isIPv6, err)
 		}
@@ -802,11 +998,11 @@ func (e *Engine) maintenanceLoop() {
 			if pid, err := proc.QueryDnscachePID(); err == nil && pid != 0 {
 				e.dnscachePID.Store(pid)
 			}
-			// Prune old bypass TCP entries (> 10 minutes idle).
+			// Prune old bypass/pending-reset TCP entries (> 10 minutes idle).
 			cutoff := time.Now().Add(-10 * time.Minute).UnixNano()
 			e.tcpFlowsMu.Lock()
 			for k, v := range e.tcpFlows {
-				if v.kind == flowBypass && v.seenAt < cutoff {
+				if (v.kind == flowBypass || v.kind == flowResetOnPacket) && v.seenAt < cutoff {
 					delete(e.tcpFlows, k)
 				}
 			}

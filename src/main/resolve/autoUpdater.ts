@@ -12,6 +12,8 @@ import { createHash } from 'crypto'
 import os from 'os'
 import { isRunningAsAdmin as nativeIsRunningAsAdmin } from '@uruhalushia/sparkle-native'
 import { setNotQuitDialog, mainWindow } from '..'
+import { startCore, stopCore } from '../core/manager'
+import { stopNetworkDetection } from '../core/network'
 import { initAppProxy, stopAppProxy } from '../sys/appProxy'
 import { startMonitor, stopMonitor } from './trafficMonitor'
 import { triggerSysProxy } from '../sys/sysproxy'
@@ -146,6 +148,7 @@ async function launchWindowsInstaller(installerPath: string): Promise<void> {
 
 export async function downloadAndInstallUpdate(version: string, tag?: string): Promise<void> {
   let appUpdateInstalling = false
+  let coreStoppedForUpdate = false
   let fileVerified = false
   let sysProxyPaused = false
   const pauseSysProxy = async (): Promise<void> => {
@@ -260,12 +263,18 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
 
     if (file.endsWith('.exe')) {
       await ensureWindowsInstallerTempSpace()
+      stopNetworkDetection()
       await stopAppProxy().catch(() => {})
       await stopMonitor().catch(() => {})
       await pauseSysProxy()
       await pauseServiceFallbackForAppUpdate()
+      await stopCore().catch(() => {})
+      coreStoppedForUpdate = true
       await launchWindowsInstaller(path.join(dataDir(), file))
       appUpdateInstalling = true
+      setNotQuitDialog()
+      // Exit cleanly so NSIS does not need to force-kill SparklePro/mihomo mid-upgrade.
+      setTimeout(() => app.exit(0), 150)
     }
     if (!systemCoreOnlyBuild && file.endsWith('.7z')) {
       await stopAppProxy().catch(() => {})
@@ -310,6 +319,11 @@ export async function downloadAndInstallUpdate(version: string, tag?: string): P
   } catch (e) {
     if (!appUpdateInstalling) {
       await clearAppUpdateServiceFallbackPause()
+      if (coreStoppedForUpdate) {
+        await startCore()
+          .then((promises) => Promise.all(promises))
+          .catch(() => {})
+      }
       await resumeSysProxy()
       await initAppProxy().catch(() => {})
       await startMonitor().catch(() => {})

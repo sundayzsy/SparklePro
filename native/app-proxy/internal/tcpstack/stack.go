@@ -65,12 +65,14 @@ type Stack struct {
 	cleanup     FlowCleanup
 	onProxyBind ProxyBindHook
 	dnsCache    *dns.ReverseCache
-	ctx         context.Context
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
-	activeConn  atomic.Int64
-	totalConn   atomic.Int64
-	failedConn  atomic.Int64
+	ctx          context.Context
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
+	activeEPsMu  sync.Mutex
+	activeEPs    map[tcpip.Endpoint]struct{}
+	activeConn   atomic.Int64
+	totalConn    atomic.Int64
+	failedConn   atomic.Int64
 }
 
 // SetProxyBindHook registers an optional callback invoked with the local loopback port dialed to Mihomo.
@@ -123,14 +125,15 @@ func New(
 	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &sendRange)
 
 	ts := &Stack{
-		s:        s,
-		ep:       ep,
-		resolver: resolver,
-		inject:   inject,
-		cleanup:  cleanup,
-		dnsCache: dnsCache,
-		ctx:      ctx,
-		cancel:   cancel,
+		s:         s,
+		ep:        ep,
+		resolver:  resolver,
+		inject:    inject,
+		cleanup:   cleanup,
+		dnsCache:  dnsCache,
+		ctx:       ctx,
+		cancel:    cancel,
+		activeEPs: make(map[tcpip.Endpoint]struct{}, 64),
 	}
 
 	fwd := tcp.NewForwarder(s, 0, 4096, ts.handleForward)
@@ -161,6 +164,35 @@ func (ts *Stack) InjectOutbound(pkt []byte, isIPv6 bool) {
 // Stats returns active, total, and failed TCP connection counters.
 func (ts *Stack) Stats() (active, total, failed int64) {
 	return ts.activeConn.Load(), ts.totalConn.Load(), ts.failedConn.Load()
+}
+
+func (ts *Stack) trackEndpoint(ep tcpip.Endpoint) func() {
+	ts.activeEPsMu.Lock()
+	ts.activeEPs[ep] = struct{}{}
+	ts.activeEPsMu.Unlock()
+	return func() {
+		ts.activeEPsMu.Lock()
+		delete(ts.activeEPs, ep)
+		ts.activeEPsMu.Unlock()
+	}
+}
+
+// AbortActiveConnections sends immediate TCP RSTs for all live gVisor endpoints while egressLoop is still running,
+// preventing local Windows apps from staying stuck on half-open ESTABLISHED sockets across restarts/updates.
+func (ts *Stack) AbortActiveConnections() int {
+	ts.activeEPsMu.Lock()
+	eps := make([]tcpip.Endpoint, 0, len(ts.activeEPs))
+	for ep := range ts.activeEPs {
+		eps = append(eps, ep)
+	}
+	ts.activeEPsMu.Unlock()
+
+	lingerZero := tcpip.LingerOption{Enabled: true, Timeout: 0}
+	for _, ep := range eps {
+		ep.SocketOptions().SetLinger(lingerZero)
+		ep.Abort()
+	}
+	return len(eps)
 }
 
 // Close shuts down gVisor and waits for the egress loop to exit.
@@ -250,6 +282,8 @@ func (ts *Stack) handleForward(r *tcp.ForwarderRequest) {
 			r.Complete(false)
 
 			ep.SocketOptions().SetKeepAlive(true)
+			untrack := ts.trackEndpoint(ep)
+			defer untrack()
 			localConn := gonet.NewTCPConn(&wq, ep)
 
 			sniffed, peeked := sniffClientDomain(localConn)
@@ -329,6 +363,8 @@ func (ts *Stack) handleForward(r *tcp.ForwarderRequest) {
 		r.Complete(false)
 
 		ep.SocketOptions().SetKeepAlive(true)
+		untrack := ts.trackEndpoint(ep)
+		defer untrack()
 		localConn := gonet.NewTCPConn(&wq, ep)
 
 		ts.totalConn.Add(1)
@@ -349,6 +385,8 @@ func (ts *Stack) handleTCPDNS(r *tcp.ForwarderRequest, target FlowTarget) {
 	}
 	r.Complete(false)
 
+	untrack := ts.trackEndpoint(ep)
+	defer untrack()
 	localConn := gonet.NewTCPConn(&wq, ep)
 	defer localConn.Close()
 	_ = localConn.SetDeadline(time.Now().Add(10 * time.Second))

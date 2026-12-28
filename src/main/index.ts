@@ -111,7 +111,9 @@ function runStartupTask(name: string, task: Promise<unknown>): void {
   })
 }
 
-ensureWindowsElevatedStartup(syncConfig.corePermissionMode, exitApp)
+// Exit the non-admin trampoline without calling disableSysProxySync(), which would race with
+// the newly-launched elevated instance restoring system proxy.
+ensureWindowsElevatedStartup(syncConfig.corePermissionMode, () => app.exit(0))
 
 const gotTheLock = app.requestSingleInstanceLock()
 

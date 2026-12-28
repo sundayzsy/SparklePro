@@ -31,6 +31,8 @@ type PacketMeta struct {
 	SrcPort    uint16
 	DstPort    uint16
 	TCPFlags   uint8
+	TCPSeq     uint32
+	TCPAck     uint32
 	IPHeader   int // IP header length (including IPv6 extension headers)
 	PayloadOff int // Offset of L4 payload in packet
 	PayloadLen int
@@ -112,6 +114,8 @@ func ParsePacket(pkt []byte) (PacketMeta, bool) {
 		}
 		meta.SrcPort = binary.BigEndian.Uint16(l4[0:2])
 		meta.DstPort = binary.BigEndian.Uint16(l4[2:4])
+		meta.TCPSeq = binary.BigEndian.Uint32(l4[4:8])
+		meta.TCPAck = binary.BigEndian.Uint32(l4[8:12])
 		meta.TCPFlags = l4[13]
 		meta.PayloadOff = meta.IPHeader + dataOff
 		meta.PayloadLen = len(pkt) - meta.PayloadOff
@@ -190,6 +194,55 @@ func BuildUDPPacket(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, dstPort 
 	return buf, nil
 }
 
+// BuildTCPRSTPacket constructs a raw IPv4 or IPv6 TCP RST packet to immediately tear down an orphaned local socket.
+func BuildTCPRSTPacket(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, dstPort uint16, seq uint32) ([]byte, error) {
+	srcIP = srcIP.Unmap()
+	dstIP = dstIP.Unmap()
+	if srcIP.Is4() != dstIP.Is4() {
+		return nil, fmt.Errorf("address family mismatch: %s -> %s", srcIP, dstIP)
+	}
+
+	if srcIP.Is4() {
+		buf := make([]byte, 40)
+		buf[0] = 0x45 // IPv4, IHL=5
+		binary.BigEndian.PutUint16(buf[2:4], 40)
+		buf[6] = 0x40 // DF
+		buf[8] = 64   // TTL
+		buf[9] = ProtoTCP
+		s4 := srcIP.As4()
+		d4 := dstIP.As4()
+		copy(buf[12:16], s4[:])
+		copy(buf[16:20], d4[:])
+		binary.BigEndian.PutUint16(buf[10:12], ipChecksum(buf[:20]))
+
+		binary.BigEndian.PutUint16(buf[20:22], srcPort)
+		binary.BigEndian.PutUint16(buf[22:24], dstPort)
+		binary.BigEndian.PutUint32(buf[24:28], seq)
+		buf[32] = 0x50 // data offset = 5 (20 bytes)
+		buf[33] = TCPFlagRST
+		binary.BigEndian.PutUint16(buf[36:38], tcpChecksumV4(s4, d4, buf[20:40]))
+		return buf, nil
+	}
+
+	buf := make([]byte, 60)
+	buf[0] = 0x60 // IPv6
+	binary.BigEndian.PutUint16(buf[4:6], 20)
+	buf[6] = ProtoTCP
+	buf[7] = 64 // Hop Limit
+	s16 := srcIP.As16()
+	d16 := dstIP.As16()
+	copy(buf[8:24], s16[:])
+	copy(buf[24:40], d16[:])
+
+	binary.BigEndian.PutUint16(buf[40:42], srcPort)
+	binary.BigEndian.PutUint16(buf[42:44], dstPort)
+	binary.BigEndian.PutUint32(buf[44:48], seq)
+	buf[52] = 0x50 // data offset = 5 (20 bytes)
+	buf[53] = TCPFlagRST
+	binary.BigEndian.PutUint16(buf[56:58], tcpChecksumV6(s16, d16, buf[40:60]))
+	return buf, nil
+}
+
 // IsPrivateOrLocalIP reports whether addr is loopback, RFC1918, link-local, CGNAT, multicast, or broadcast.
 func IsPrivateOrLocalIP(addr netip.Addr) bool {
 	addr = addr.Unmap()
@@ -260,6 +313,37 @@ func udpChecksumV6(src, dst [16]byte, udpSeg []byte) uint16 {
 		return 0xFFFF
 	}
 	return cs
+}
+
+func tcpChecksumV4(src, dst [4]byte, tcpSeg []byte) uint16 {
+	var sum uint32
+	sum += uint32(binary.BigEndian.Uint16(src[0:2]))
+	sum += uint32(binary.BigEndian.Uint16(src[2:4]))
+	sum += uint32(binary.BigEndian.Uint16(dst[0:2]))
+	sum += uint32(binary.BigEndian.Uint16(dst[2:4]))
+	sum += uint32(ProtoTCP)
+	sum += uint32(len(tcpSeg))
+	sum = addChecksumBytes(sum, tcpSeg)
+	for sum > 0xFFFF {
+		sum = (sum & 0xFFFF) + (sum >> 16)
+	}
+	return ^uint16(sum)
+}
+
+func tcpChecksumV6(src, dst [16]byte, tcpSeg []byte) uint16 {
+	var sum uint32
+	for i := 0; i < 16; i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(src[i : i+2]))
+		sum += uint32(binary.BigEndian.Uint16(dst[i : i+2]))
+	}
+	sum += uint32(len(tcpSeg) >> 16)
+	sum += uint32(len(tcpSeg) & 0xFFFF)
+	sum += uint32(ProtoTCP)
+	sum = addChecksumBytes(sum, tcpSeg)
+	for sum > 0xFFFF {
+		sum = (sum & 0xFFFF) + (sum >> 16)
+	}
+	return ^uint16(sum)
 }
 
 func addChecksumBytes(sum uint32, data []byte) uint32 {
