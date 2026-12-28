@@ -1,10 +1,11 @@
 import { Button, Input, Modal, Spinner, Switch, Tabs } from '@heroui/react'
-import React, { type Key, useEffect, useMemo, useState } from 'react'
+import React, { type Key, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   IoChevronDown,
   IoChevronUp,
   IoFolderOpenOutline,
   IoListOutline,
+  IoRefreshOutline,
   IoSearchOutline,
   IoTrashOutline
 } from 'react-icons/io5'
@@ -70,30 +71,84 @@ const AppProxyRuleModal: React.FC<Props> = ({
 
   const [pickerOpen, setPickerOpen] = useState(true)
   const [pickerLoading, setPickerLoading] = useState(false)
+  const [pickerRefreshing, setPickerRefreshing] = useState(false)
   const [processes, setProcesses] = useState<AppProxyRunningProcess[]>([])
   const [processSearch, setProcessSearch] = useState('')
   const [outboundSearch, setOutboundSearch] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const mountedRef = useRef(true)
+  const fetchInFlightRef = useRef(false)
+  const hasLoadedOnceRef = useRef(false)
+  const lastProcSigRef = useRef('')
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const refreshProcesses = useCallback(async (showSpinner: boolean): Promise<void> => {
+    if (fetchInFlightRef.current) return
+    fetchInFlightRef.current = true
+    if (showSpinner && !hasLoadedOnceRef.current) {
+      setPickerLoading(true)
+    } else if (showSpinner) {
+      setPickerRefreshing(true)
+    }
+    try {
+      const list = await listAppProxyProcesses()
+      if (!mountedRef.current) return
+      hasLoadedOnceRef.current = true
+      const sig = list.map((p) => `${p.pid}|${p.path}`).join('\n')
+      if (sig !== lastProcSigRef.current) {
+        lastProcSigRef.current = sig
+        setProcesses(list)
+      }
+    } catch {
+      if (mountedRef.current && !hasLoadedOnceRef.current) {
+        setProcesses([])
+      }
+    } finally {
+      fetchInFlightRef.current = false
+      if (mountedRef.current) {
+        setPickerLoading(false)
+        setPickerRefreshing(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!pickerOpen) return
-    let active = true
-    setPickerLoading(true)
-    listAppProxyProcesses()
-      .then((list) => {
-        if (active) setProcesses(list)
-      })
-      .catch(() => {
-        if (active) setProcesses([])
-      })
-      .finally(() => {
-        if (active) setPickerLoading(false)
-      })
-    return () => {
-      active = false
+    let cancelled = false
+    let timer: number | undefined
+
+    const scheduleNext = (): void => {
+      if (cancelled) return
+      timer = window.setTimeout(async () => {
+        if (cancelled) return
+        if (document.visibilityState === 'visible') {
+          await refreshProcesses(false)
+        }
+        scheduleNext()
+      }, 3000)
     }
-  }, [pickerOpen])
+
+    void refreshProcesses(!hasLoadedOnceRef.current).finally(scheduleNext)
+
+    const onFocus = (): void => {
+      if (!cancelled) {
+        void refreshProcesses(false)
+      }
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [pickerOpen, refreshProcesses])
 
   const addTarget = (target: AppProxyTarget): void => {
     const val = target.value.trim()
@@ -294,6 +349,18 @@ const AppProxyRuleModal: React.FC<Props> = ({
                         onChange={(e) => setProcessSearch(e.target.value)}
                         fullWidth
                       />
+                      <Button
+                        isIconOnly
+                        size="sm"
+                        variant="ghost"
+                        isDisabled={pickerLoading || pickerRefreshing}
+                        aria-label="刷新运行中进程"
+                        onPress={() => void refreshProcesses(true)}
+                      >
+                        <IoRefreshOutline
+                          className={`text-base ${pickerRefreshing ? 'animate-spin' : ''}`}
+                        />
+                      </Button>
                     </div>
                     {pickerLoading ? (
                       <div className="flex items-center justify-center py-4 text-xs text-default-400 gap-2">
