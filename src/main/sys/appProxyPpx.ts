@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { resolveAppProxyMatchKind } from './appProxyConfig'
 
 function decodeXmlEntities(input: string): string {
   return input
@@ -95,7 +96,7 @@ export function parseProxifierPpx(xml: string): AppProxyPpxImportResult {
       actionType.toLowerCase() === 'direct' ? 'direct' : 'proxy'
 
     const ruleTargets: AppProxyTarget[] = apps.map((app) => ({
-      kind: 'auto',
+      kind: resolveAppProxyMatchKind('auto', app),
       value: app
     }))
 

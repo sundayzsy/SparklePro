@@ -35,6 +35,30 @@ export interface WorkProfileSynthesisResult {
   listenerSignature: string
 }
 
+export function resolveAppProxyMatchKind(
+  rawKind: unknown,
+  value: string
+): Exclude<AppProxyMatchKind, 'auto'> {
+  if (rawKind === 'exact' || rawKind === 'dir' || rawKind === 'glob' || rawKind === 'name') {
+    return rawKind
+  }
+  const normalized = value.trim().replace(/\//g, '\\')
+  if (/[*?]/.test(normalized)) {
+    return 'glob'
+  }
+  if (normalized.endsWith('\\')) {
+    return 'dir'
+  }
+  if (normalized.includes('\\')) {
+    const base = normalized.slice(normalized.lastIndexOf('\\') + 1).toLowerCase()
+    if (!base.endsWith('.exe') && !base.includes('.')) {
+      return 'dir'
+    }
+    return 'exact'
+  }
+  return 'name'
+}
+
 export function normalizeAppProxyConfig(raw?: Partial<AppProxyConfig>): AppProxyConfig {
   const dnsRaw = raw?.dns
   const mode: AppProxyDNSMode =
@@ -57,18 +81,13 @@ export function normalizeAppProxyConfig(raw?: Partial<AppProxyConfig>): AppProxy
           targets: Array.isArray(r.targets)
             ? r.targets
                 .filter((t): t is AppProxyTarget => Boolean(t && typeof t.value === 'string'))
-                .map(
-                  (t): AppProxyTarget => ({
-                    kind:
-                      t.kind === 'exact' ||
-                      t.kind === 'dir' ||
-                      t.kind === 'glob' ||
-                      t.kind === 'name'
-                        ? t.kind
-                        : 'auto',
-                    value: t.value.trim()
-                  })
-                )
+                .map((t): AppProxyTarget => {
+                  const val = t.value.trim()
+                  return {
+                    kind: resolveAppProxyMatchKind(t.kind, val),
+                    value: val
+                  }
+                })
                 .filter((t) => t.value.length > 0)
             : [],
           ports: typeof r.ports === 'string' ? r.ports.trim() : '',

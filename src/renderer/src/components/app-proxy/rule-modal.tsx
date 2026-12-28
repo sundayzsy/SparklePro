@@ -27,9 +27,9 @@ interface Props {
 const kindLabels: Record<AppProxyMatchKind, string> = {
   auto: '自动',
   exact: '精确路径',
-  dir: '同目录',
+  dir: '目录',
   glob: '通配',
-  name: '程序名'
+  name: '仅名称'
 }
 
 function createRuleId(): string {
@@ -385,23 +385,23 @@ const AppProxyRuleModal: React.FC<Props> = ({
                               <Button
                                 size="sm"
                                 variant="secondary"
+                                onPress={() => addTarget({ kind: 'name', value: proc.name })}
+                              >
+                                + 仅名称
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
                                 onPress={() => addTarget({ kind: 'exact', value: proc.path })}
                               >
-                                + 精确
+                                + 精确路径
                               </Button>
                               <Button
                                 size="sm"
                                 variant="secondary"
                                 onPress={() => addTarget({ kind: 'dir', value: proc.dir })}
                               >
-                                + 同目录
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onPress={() => addTarget({ kind: 'name', value: proc.name })}
-                              >
-                                + 仅名称
+                                + 目录
                               </Button>
                             </div>
                           </div>

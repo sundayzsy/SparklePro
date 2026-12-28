@@ -33,6 +33,7 @@ import {
   startSubStoreFrontendServer
 } from '../resolve/server'
 import { triggerSysProxy } from '../sys/sysproxy'
+import { normalizeAppProxyConfig } from '../sys/appProxyConfig'
 import {
   getAppConfig,
   getControledMihomoConfig,
@@ -188,6 +189,14 @@ async function migration(): Promise<void> {
     if (!(key in appConfig) && defaultConfig[key as keyof AppConfig] !== undefined) {
       ;(appConfigPatch as Record<string, unknown>)[key] = defaultConfig[key as keyof AppConfig]
     }
+  }
+
+  if (
+    appConfig.appProxy?.rules?.some((rule) =>
+      rule.targets?.some((target) => target.kind === 'auto')
+    )
+  ) {
+    appConfigPatch.appProxy = normalizeAppProxyConfig(appConfig.appProxy)
   }
 
   if (Object.keys(appConfigPatch).length > 0) {
