@@ -49,7 +49,9 @@ const AppProxyRuleModal: React.FC<Props> = ({
   const [protocol, setProtocol] = useState<AppProxyRuleProtocol>(initialRule?.protocol || 'both')
   const [targets, setTargets] = useState<AppProxyTarget[]>(initialRule?.targets || [])
   const [ports, setPorts] = useState(initialRule?.ports || '')
-  const [includeChildren, setIncludeChildren] = useState(Boolean(initialRule?.includeChildren))
+  const [includeChildren, setIncludeChildren] = useState(
+    initialRule ? Boolean(initialRule.includeChildren) : true
+  )
   const [childExclusionsText, setChildExclusionsText] = useState(
     (initialRule?.childExclusions || []).join(', ')
   )
@@ -122,20 +124,8 @@ const AppProxyRuleModal: React.FC<Props> = ({
   useEffect(() => {
     if (!pickerOpen) return
     let cancelled = false
-    let timer: number | undefined
 
-    const scheduleNext = (): void => {
-      if (cancelled) return
-      timer = window.setTimeout(async () => {
-        if (cancelled) return
-        if (document.visibilityState === 'visible') {
-          await refreshProcesses(false)
-        }
-        scheduleNext()
-      }, 3000)
-    }
-
-    void refreshProcesses(!hasLoadedOnceRef.current).finally(scheduleNext)
+    void refreshProcesses(!hasLoadedOnceRef.current)
 
     const onFocus = (): void => {
       if (!cancelled) {
@@ -145,7 +135,6 @@ const AppProxyRuleModal: React.FC<Props> = ({
     window.addEventListener('focus', onFocus)
     return () => {
       cancelled = true
-      if (timer !== undefined) window.clearTimeout(timer)
       window.removeEventListener('focus', onFocus)
     }
   }, [pickerOpen, refreshProcesses])
